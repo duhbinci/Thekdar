@@ -70,6 +70,11 @@ pub fn status_badge(s: Status) -> impl IntoView {
 #[component]
 pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String>>) -> impl IntoView {
     let model = Memo::new(move |_| orch.get().map(|o| model_for(&o, focus.get().as_deref())));
+    let items = Memo::new(move |_| {
+        model.get().map(|m| group(m.events).into_iter().enumerate().collect::<Vec<(usize, Item)>>()).unwrap_or_default()
+    });
+    // Which thread the rows belong to, so rows of another agent are never reused by index.
+    let scope = Memo::new(move |_| format!("{}/{}", orch.with(|o| o.as_ref().map(|o| o.id.clone()).unwrap_or_default()), focus.get().unwrap_or_default()));
     let scroller = NodeRef::<html::Div>::new();
 
     // Jump to the end when switching threads; follow new messages only if already near the end.
@@ -150,26 +155,21 @@ pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Strin
             })}
         </header>
         <div class="thread" node_ref=scroller>
-            {move || {
-                let m = model.get();
-                let agent = m.as_ref().and_then(|m| m.agent.clone());
-                let events = m.map(|m| m.events).unwrap_or_default();
-                let empty = events.is_empty();
-                let items: Vec<(usize, Item)> = group(events).into_iter().enumerate().collect();
-                view! {
-                    <For
-                        each=move || items.clone()
-                        key=|(i, it)| (*i, it.weight())
-                        children=move |(_, it)| match it {
-                            Item::Msg(e) => event_view(e, agent.clone()),
-                            Item::Steps(es) => steps_view(es, agent.clone()),
-                        }
-                    />
-                    <Show when=move || empty>
-                        <div class="muted pad">"Nothing here yet."</div>
-                    </Show>
+            // The <For> lives outside any reactive closure, so an update only builds rows whose key is new.
+            <For
+                each=move || items.get()
+                key=move |(i, it)| (scope.get_untracked(), *i, it.weight())
+                children=move |(_, it)| {
+                    let agent = model.get_untracked().and_then(|m| m.agent);
+                    match it {
+                        Item::Msg(e) => event_view(e, agent),
+                        Item::Steps(es) => steps_view(es, agent),
+                    }
                 }
-            }}
+            />
+            <Show when=move || items.with(|i| i.is_empty())>
+                <div class="muted pad">"Nothing here yet."</div>
+            </Show>
         </div>
     }
 }
@@ -180,7 +180,7 @@ fn preview(body: &str) -> String {
     line.chars().take(110).collect()
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Item {
     Msg(Event),
     /// A run of tool calls and thinking, folded into one row.

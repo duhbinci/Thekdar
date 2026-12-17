@@ -26,6 +26,8 @@ const CACHE_TTL: Duration = Duration::from_secs(2);
 #[derive(Default)]
 struct Cache {
     exports: HashMap<String, (Instant, Option<serde_json::Value>)>,
+    /// Finished sessions, kept briefly so rapid polls and file opens do not rebuild everything.
+    built: HashMap<String, (Instant, Arc<Orchestrator>)>,
 }
 
 type Shared = Arc<Mutex<Cache>>;
@@ -39,6 +41,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/api/sessions", get(sessions))
         .route("/api/orchestrator/{id}", get(orchestrator))
+        .route("/api/orchestrator/{id}/artifact", get(artifact))
         .route("/api/agents/send", post(send))
         .route("/api/sessions/{id}/message", post(message))
         .route("/api/sessions/{id}/commands", get(commands_for))
@@ -55,13 +58,48 @@ async fn sessions() -> Json<Vec<SessionSummary>> {
     Json(tokio::task::spawn_blocking(|| transcript::recent(40)).await.unwrap_or_default())
 }
 
-async fn orchestrator(State(cache): State<Shared>, UrlPath(id): UrlPath<String>) -> Result<Json<Orchestrator>, StatusCode> {
-    let path = transcript::find(&id).ok_or(StatusCode::NOT_FOUND)?;
+const BUILT_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
+
+async fn built(cache: &Shared, id: &str) -> Result<Arc<Orchestrator>, StatusCode> {
+    if let Some((at, o)) = cache.lock().await.built.get(id) {
+        if at.elapsed() < BUILT_TTL {
+            return Ok(o.clone());
+        }
+    }
+    let path = transcript::find(id).ok_or(StatusCode::NOT_FOUND)?;
     let t = tokio::task::spawn_blocking(move || transcript::load(&path))
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(build(t, cache).await))
+    let o = Arc::new(build(t, cache.clone()).await);
+    let mut guard = cache.lock().await;
+    guard.built.retain(|_, (at, _)| at.elapsed() < BUILT_TTL * 4);
+    guard.built.insert(id.to_string(), (Instant::now(), o.clone()));
+    Ok(o)
+}
+
+/// The session without file contents: those are large and only needed when a file is opened.
+async fn orchestrator(State(cache): State<Shared>, UrlPath(id): UrlPath<String>) -> Result<Json<Orchestrator>, StatusCode> {
+    let o = built(&cache, &id).await?;
+    let mut out = (*o).clone();
+    for a in &mut out.artifacts {
+        a.content.clear();
+    }
+    Ok(Json(out))
+}
+
+#[derive(serde::Deserialize)]
+struct ArtifactQuery {
+    path: String,
+}
+
+async fn artifact(
+    State(cache): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    axum::extract::Query(q): axum::extract::Query<ArtifactQuery>,
+) -> Result<Json<thekdar_model::Artifact>, StatusCode> {
+    let o = built(&cache, &id).await?;
+    o.artifacts.iter().find(|a| a.path == q.path).cloned().map(Json).ok_or(StatusCode::NOT_FOUND)
 }
 
 struct Seed {

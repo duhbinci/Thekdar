@@ -91,7 +91,14 @@ fn App() -> impl IntoView {
     let art_open = RwSignal::new(None::<String>);
     let right_open = RwSignal::new(store_get("thekdar.right").as_deref() != Some("0"));
     let tick = RwSignal::new(0u32);
-    Interval::new(3_000, move || tick.update(|t| *t = t.wrapping_add(1))).forget();
+    // Skip polling while the tab is hidden: nobody sees the result and the server does real work per poll.
+    Interval::new(3_000, move || {
+        let hidden = web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden());
+        if !hidden {
+            tick.update(|t| *t = t.wrapping_add(1));
+        }
+    })
+    .forget();
 
     Effect::new(move |_| store_set("thekdar.history", if history_open.get() { "1" } else { "0" }));
     Effect::new(move |_| store_set("thekdar.left", if left_open.get() { "1" } else { "0" }));

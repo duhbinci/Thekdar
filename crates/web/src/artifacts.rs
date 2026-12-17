@@ -3,7 +3,9 @@
 use leptos::prelude::*;
 use thekdar_model::{Artifact, ArtifactKind, Orchestrator};
 
-use crate::{md, time};
+use leptos::task::spawn_local;
+
+use crate::{api, md, time};
 
 fn file_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_string()
@@ -70,10 +72,26 @@ pub fn Viewer(orch: RwSignal<Option<Orchestrator>>, open: RwSignal<Option<String
     });
     let raw = RwSignal::new(false);
     let copied = RwSignal::new(false);
+    // The list omits file contents; fetch the one being viewed.
+    let loaded = RwSignal::new(None::<Artifact>);
+    Effect::new(move |_| {
+        let Some(path) = open.get() else { return };
+        let Some(id) = orch.with_untracked(|o| o.as_ref().map(|o| o.id.clone())) else { return };
+        loaded.set(None);
+        spawn_local(async move {
+            let q = js_sys::encode_uri_component(&path);
+            if let Some(a) = api::get_json::<Artifact>(&format!("/api/orchestrator/{id}/artifact?path={q}")).await {
+                if open.get_untracked().as_deref() == Some(a.path.as_str()) {
+                    loaded.set(Some(a));
+                }
+            }
+        });
+    });
 
     view! {
         <div class="viewer">
-            {move || art.get().map(|a| {
+            {move || art.get().is_none().then(|| view! { <div class="muted pad">"That file is no longer in this session."</div> })}
+            {move || loaded.get().map(|a| {
                 let kind = a.kind;
                 let content = a.content.clone();
                 let for_copy = a.content.clone();
