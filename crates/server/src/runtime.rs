@@ -123,6 +123,36 @@ pub async fn models() -> ModelList {
     }
 }
 
+/// Pull the PATH out of an interactive shell's output, which may be surrounded by prompt noise.
+fn parse_marked_path(out: &str) -> Option<String> {
+    let rest = out.split("__THEKDAR_PATH__").nth(1)?;
+    let path = rest.split("__END__").next()?.trim();
+    (!path.is_empty() && path.contains('/')).then(|| path.to_string())
+}
+
+/// The PATH from the user's own shell. This service runs with a minimal PATH, but tools that Claude's
+/// hooks and plugins call (`node` from nvm, for one) are only on the shell's. Cached after the first call.
+async fn login_path() -> Option<String> {
+    static CACHE: tokio::sync::OnceCell<Option<String>> = tokio::sync::OnceCell::const_new();
+    CACHE
+        .get_or_init(|| async {
+            let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).exists()).or_else(|| {
+                ["/usr/bin/zsh", "/bin/bash"]
+                    .iter()
+                    .find(|p| Path::new(p).exists())
+                    .map(|p| p.to_string())
+            })?;
+            let run = Command::new(&shell)
+                .args(["-ic", "printf '__THEKDAR_PATH__%s__END__' \"$PATH\""])
+                .stdin(std::process::Stdio::null())
+                .output();
+            let out = tokio::time::timeout(Duration::from_secs(8), run).await.ok()?.ok()?;
+            parse_marked_path(&String::from_utf8_lossy(&out.stdout))
+        })
+        .await
+        .clone()
+}
+
 /// Start `claude <args>` detached in a new tmux session called `thekdar-<id>`.
 async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), String> {
     if alive(id).await {
@@ -151,6 +181,11 @@ async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), Strin
     .map(|s| s.to_string())
     .collect();
     tmux_args.extend(claude_args.iter().cloned());
+    if let Some(path) = login_path().await {
+        // tmux hands the pane the client's own PATH and ignores `-e PATH=`, so set it with env(1) right before claude.
+        let at = tmux_args.iter().position(|a| a == "claude").unwrap_or(tmux_args.len());
+        tmux_args.splice(at..at, ["/usr/bin/env".to_string(), format!("PATH={path}")]);
+    }
 
     // A transient scope keeps a freshly started tmux server out of this service's cgroup, so
     // restarting Thekdar does not kill the user's sessions.
@@ -299,6 +334,14 @@ mod tests {
         assert!(resolve_dir("~/../..").is_err());
         assert!(resolve_dir("~").is_ok());
         assert!(resolve_dir("~/does-not-exist-xyz").is_err());
+    }
+
+    #[test]
+    fn extracts_path_from_noisy_shell_output() {
+        let noisy = "motd line\n__THEKDAR_PATH__/a/bin:/b/bin__END__\nbye";
+        assert_eq!(parse_marked_path(noisy).as_deref(), Some("/a/bin:/b/bin"));
+        assert!(parse_marked_path("nothing here").is_none());
+        assert!(parse_marked_path("__THEKDAR_PATH____END__").is_none());
     }
 
     #[test]

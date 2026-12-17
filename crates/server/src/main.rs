@@ -33,6 +33,8 @@ struct Cache {
     /// Finished sessions, kept briefly so rapid polls and file opens do not rebuild everything.
     built: HashMap<String, (Instant, Arc<Orchestrator>)>,
     usage: HashMap<u32, (Instant, thekdar_model::Usage)>,
+    /// When Thekdar last stopped each session, so reopening it is not mistaken for "open in another terminal".
+    closed: HashMap<String, Instant>,
 }
 
 type Shared = Arc<Mutex<Cache>>;
@@ -516,6 +518,7 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
 
 /// Open an existing Claude session in tmux (`claude --resume`), so it keeps running after you disconnect.
 async fn open_session(
+    State(cache): State<Shared>,
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
     Json(req): Json<thekdar_model::OpenRequest>,
@@ -536,7 +539,13 @@ async fn open_session(
         .and_then(|t| t.elapsed().ok())
         .map(|e| e.as_secs())
         .unwrap_or(u64::MAX);
-    if idle < 45 && !req.force {
+    let we_closed_it = cache
+        .lock()
+        .await
+        .closed
+        .get(&id)
+        .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(300));
+    if idle < 45 && !req.force && !we_closed_it {
         return Err(bad(
             StatusCode::CONFLICT,
             format!("This session was active {idle}s ago, so it is probably open in another terminal. Opening it here as well can interleave the two."),
@@ -569,9 +578,14 @@ async fn new_chat(headers: HeaderMap, Json(req): Json<thekdar_model::NewChat>) -
     Ok(Json(thekdar_model::NewChatReply { id }))
 }
 
-async fn stop_session(headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, (StatusCode, String)> {
+async fn stop_session(
+    State(cache): State<Shared>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Result<StatusCode, (StatusCode, String)> {
     guard(&headers)?;
     if runtime::stop(&id).await {
+        cache.lock().await.closed.insert(id, Instant::now());
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(bad(StatusCode::NOT_FOUND, "That session is not running in tmux"))
