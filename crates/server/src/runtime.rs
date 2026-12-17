@@ -35,7 +35,9 @@ pub async fn alive(id: &str) -> bool {
 
 /// Ids of every Claude session currently running in a Thekdar tmux session.
 pub async fn running_ids() -> HashSet<String> {
-    let Some(out) = tmux(&["list-sessions", "-F", "#{session_name}"]).await else { return HashSet::new() };
+    let Some(out) = tmux(&["list-sessions", "-F", "#{session_name}"]).await else {
+        return HashSet::new();
+    };
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|l| l.strip_prefix(PREFIX))
@@ -77,7 +79,11 @@ pub fn list_dir(raw: &str) -> Result<DirListing, String> {
     dirs.sort_by_key(|n| n.to_lowercase());
     dirs.truncate(400);
     let parent = dir.parent().filter(|p| p.starts_with(&home)).map(|p| p.display().to_string());
-    Ok(DirListing { path: dir.display().to_string(), parent, dirs })
+    Ok(DirListing {
+        path: dir.display().to_string(),
+        parent,
+        dirs,
+    })
 }
 
 const PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "plan"];
@@ -94,16 +100,27 @@ pub fn claude_models() -> Vec<ModelInfo> {
         ("claude-haiku-5-5", "Haiku 5.5"),
     ]
     .iter()
-    .map(|(id, label)| ModelInfo { id: (*id).into(), label: (*label).into() })
+    .map(|(id, label)| ModelInfo {
+        id: (*id).into(),
+        label: (*label).into(),
+    })
     .collect()
 }
 
 pub async fn models() -> ModelList {
     let opencode = match Command::new("opencode").arg("models").output().await {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect(),
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
         _ => Vec::new(),
     };
-    ModelList { claude: claude_models(), opencode }
+    ModelList {
+        claude: claude_models(),
+        opencode,
+    }
 }
 
 /// Start `claude <args>` detached in a new tmux session called `thekdar-<id>`.
@@ -113,10 +130,26 @@ async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), Strin
     }
     let session = name(id);
     let cwd = cwd.display().to_string();
-    let mut tmux_args: Vec<String> = ["tmux", "new-session", "-d", "-s", &session, "-c", &cwd, "-x", "200", "-y", "50", "-e", "LANG=C.UTF-8", "--", "claude"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut tmux_args: Vec<String> = [
+        "tmux",
+        "new-session",
+        "-d",
+        "-s",
+        &session,
+        "-c",
+        &cwd,
+        "-x",
+        "200",
+        "-y",
+        "50",
+        "-e",
+        "LANG=C.UTF-8",
+        "--",
+        "claude",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     tmux_args.extend(claude_args.iter().cloned());
 
     // A transient scope keeps a freshly started tmux server out of this service's cgroup, so
@@ -129,7 +162,11 @@ async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), Strin
         .map(|o| o.status.success())
         .unwrap_or(false);
     if !scoped {
-        let out = Command::new(&tmux_args[0]).args(&tmux_args[1..]).output().await.map_err(|e| format!("could not run tmux: {e}"))?;
+        let out = Command::new(&tmux_args[0])
+            .args(&tmux_args[1..])
+            .output()
+            .await
+            .map_err(|e| format!("could not run tmux: {e}"))?;
         if !out.status.success() {
             return Err(format!("tmux failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
@@ -139,7 +176,9 @@ async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), Strin
     if alive(id).await {
         Ok(())
     } else {
-        Err(format!("Claude exited right after starting. Try `cd {cwd} && claude --resume {id}` in a terminal to see why."))
+        Err(format!(
+            "Claude exited right after starting. Try `cd {cwd} && claude --resume {id}` in a terminal to see why."
+        ))
     }
 }
 
@@ -149,7 +188,10 @@ pub async fn resume(id: &str, cwd: &Path) -> Result<(), String> {
 
 pub async fn create(cwd: &str, model: Option<&str>, mode: Option<&str>, prompt: Option<&str>) -> Result<String, String> {
     let dir = resolve_dir(cwd)?;
-    let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|e| e.to_string())?.trim().to_string();
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
+        .map_err(|e| e.to_string())?
+        .trim()
+        .to_string();
     let mut args = vec!["--session-id".to_string(), id.clone()];
     if let Some(m) = model.filter(|m| !m.is_empty()) {
         if !valid_model(m) {
@@ -199,7 +241,9 @@ pub async fn send_text(id: &str, text: &str) -> Result<(), String> {
     }
 }
 
-const ALLOWED_KEYS: &[&str] = &["Enter", "Escape", "Up", "Down", "Left", "Right", "Tab", "BTab", "Space", "1", "2", "3", "4", "y", "n", "C-c"];
+const ALLOWED_KEYS: &[&str] = &[
+    "Enter", "Escape", "Up", "Down", "Left", "Right", "Tab", "BTab", "Space", "1", "2", "3", "4", "y", "n", "C-c",
+];
 
 pub async fn send_keys(id: &str, keys: &[String]) -> Result<(), String> {
     if keys.is_empty() || keys.len() > 8 || keys.iter().any(|k| !ALLOWED_KEYS.contains(&k.as_str())) {
@@ -219,7 +263,8 @@ pub async fn send_keys(id: &str, keys: &[String]) -> Result<(), String> {
 
 pub async fn pane_path(id: &str) -> String {
     let out = tmux(&["display-message", "-p", "-t", &format!("={}:", name(id)), "#{pane_current_path}"]).await;
-    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
 }
 
 pub async fn screen(id: &str) -> Option<String> {
@@ -227,7 +272,9 @@ pub async fn screen(id: &str) -> Option<String> {
         return None;
     }
     let out = tmux(&["capture-pane", "-p", "-J", "-t", &format!("={}:", name(id)), "-S", "-120"]).await?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
 #[cfg(test)]

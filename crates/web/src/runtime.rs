@@ -82,7 +82,11 @@ pub fn Dock(orch: RwSignal<Option<Orchestrator>>, tick: RwSignal<u32>) -> impl I
                 term.set(true); // show it straight away: it may be waiting on a prompt
                 tick.update(|t| *t = t.wrapping_add(1));
             } else if code != 409 {
-                msg.set(Some(if body.is_empty() { format!("Could not open it (HTTP {code})") } else { body }));
+                msg.set(Some(if body.is_empty() {
+                    format!("Could not open it (HTTP {code})")
+                } else {
+                    body
+                }));
             }
         });
     };
@@ -102,7 +106,13 @@ pub fn Dock(orch: RwSignal<Option<Orchestrator>>, tick: RwSignal<u32>) -> impl I
     let press = move |key: &'static str| {
         let Some(id) = id() else { return };
         spawn_local(async move {
-            let _ = api::post_text(&format!("/api/sessions/{id}/keys"), &Keys { keys: vec![key.to_string()] }).await;
+            let _ = api::post_text(
+                &format!("/api/sessions/{id}/keys"),
+                &Keys {
+                    keys: vec![key.to_string()],
+                },
+            )
+            .await;
             gloo_timers::future::TimeoutFuture::new(400).await;
             refresh();
         });

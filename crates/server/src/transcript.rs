@@ -146,14 +146,19 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
         if title.is_none() {
             title = first_prompt(&v);
         }
-        let fresh = v.get("uuid").and_then(Value::as_str).is_none_or(|u| seen_lines.insert(u.to_string()));
+        let fresh = v
+            .get("uuid")
+            .and_then(Value::as_str)
+            .is_none_or(|u| seen_lines.insert(u.to_string()));
         if fresh {
             thread_events(&v, &mut events);
         }
         for block in blocks(&v) {
             match block.get("type").and_then(Value::as_str) {
                 Some("tool_use") if block.get("name").and_then(Value::as_str) == Some("Bash") => {
-                    let Some(tid) = block.get("id").and_then(Value::as_str) else { continue };
+                    let Some(tid) = block.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
                     if !seen.insert(tid.to_string()) {
                         continue;
                     }
@@ -191,7 +196,11 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
     for (tid, ts_ms, kinds) in pending {
         let output = results.get(&tid).cloned().unwrap_or_default();
         for kind in kinds {
-            calls.push(Call { ts_ms, kind, output: output.clone() });
+            calls.push(Call {
+                ts_ms,
+                kind,
+                output: output.clone(),
+            });
         }
     }
     Ok(Transcript {
@@ -227,7 +236,13 @@ fn thread_events(v: &Value, out: &mut Vec<Event>) {
             let text = text.trim();
             // Skip harness-injected context and task notifications; keep what the human typed.
             if !text.is_empty() && !text.starts_with('<') && !text.starts_with("[SYSTEM") {
-                out.push(Event { at_ms, who: Who::User, kind: Kind::Instruction, title: "You".into(), body: text.to_string() });
+                out.push(Event {
+                    at_ms,
+                    who: Who::User,
+                    kind: Kind::Instruction,
+                    title: "You".into(),
+                    body: text.to_string(),
+                });
             }
         }
         Some("assistant") => {
@@ -236,14 +251,34 @@ fn thread_events(v: &Value, out: &mut Vec<Event>) {
                     Some("text") => {
                         let t = b.get("text").and_then(Value::as_str).unwrap_or("").trim();
                         if !t.is_empty() {
-                            out.push(Event { at_ms, who: Who::Claude, kind: Kind::Reply, title: "Claude".into(), body: t.to_string() });
+                            out.push(Event {
+                                at_ms,
+                                who: Who::Claude,
+                                kind: Kind::Reply,
+                                title: "Claude".into(),
+                                body: t.to_string(),
+                            });
                         }
                     }
                     Some("tool_use") => {
                         let name = b.get("name").and_then(Value::as_str).unwrap_or("tool");
-                        let input = b.get("input").map(|i| i.get("command").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| i.to_string())).unwrap_or_default();
+                        let input = b
+                            .get("input")
+                            .map(|i| {
+                                i.get("command")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| i.to_string())
+                            })
+                            .unwrap_or_default();
                         let body: String = input.chars().take(900).collect();
-                        out.push(Event { at_ms, who: Who::Claude, kind: Kind::ToolCall, title: name.to_string(), body });
+                        out.push(Event {
+                            at_ms,
+                            who: Who::Claude,
+                            kind: Kind::ToolCall,
+                            title: name.to_string(),
+                            body,
+                        });
                     }
                     _ => {}
                 }
@@ -275,9 +310,29 @@ pub fn parse_command(cmd: &str) -> Vec<CallKind> {
         let args = &rest[1..];
         match (tool, sub.as_str()) {
             ("paseo", "run") => {
-                let (flags, pos) = parse_args(args, &["title", "provider", "model", "thinking", "mode",
-                    "new-workspace", "worktree-mode", "worktree-slug", "new-branch", "base", "branch",
-                    "pr-number", "forge", "workspace", "image", "cwd", "env", "host"]);
+                let (flags, pos) = parse_args(
+                    args,
+                    &[
+                        "title",
+                        "provider",
+                        "model",
+                        "thinking",
+                        "mode",
+                        "new-workspace",
+                        "worktree-mode",
+                        "worktree-slug",
+                        "new-branch",
+                        "base",
+                        "branch",
+                        "pr-number",
+                        "forge",
+                        "workspace",
+                        "image",
+                        "cwd",
+                        "env",
+                        "host",
+                    ],
+                );
                 if let Some(prompt) = pos.last().filter(|_| !flags.contains_key("help")) {
                     out.push(CallKind::PaseoRun {
                         title: flags.get("title").cloned(),
@@ -289,12 +344,17 @@ pub fn parse_command(cmd: &str) -> Vec<CallKind> {
             ("paseo", "send") => {
                 let (_, pos) = parse_args(args, &["behavior", "host"]);
                 if pos.len() >= 2 {
-                    out.push(CallKind::PaseoSend { agent: pos[0].clone(), message: pos[1..].join(" ") });
+                    out.push(CallKind::PaseoSend {
+                        agent: pos[0].clone(),
+                        message: pos[1..].join(" "),
+                    });
                 }
             }
             ("opencode", "run") => {
-                let (flags, pos) = parse_args(args, &["model", "m", "title", "session", "s", "file", "f",
-                    "agent", "format", "variant"]);
+                let (flags, pos) = parse_args(
+                    args,
+                    &["model", "m", "title", "session", "s", "file", "f", "agent", "format", "variant"],
+                );
                 if !pos.is_empty() && !flags.contains_key("help") {
                     out.push(CallKind::OpencodeRun {
                         title: flags.get("title").cloned(),
@@ -341,7 +401,9 @@ pub fn agent_id_from_output(output: &str) -> Option<String> {
     let mut lines = output.lines();
     while let Some(l) = lines.next() {
         if l.contains("AGENT ID") {
-            return lines.find(|l| !l.trim().is_empty()).and_then(|l| l.split_whitespace().next().map(str::to_string));
+            return lines
+                .find(|l| !l.trim().is_empty())
+                .and_then(|l| l.split_whitespace().next().map(str::to_string));
         }
     }
     None
@@ -361,7 +423,7 @@ pub fn recent(limit: usize) -> Vec<SessionSummary> {
             }
         }
     }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     files
         .into_iter()
         .take(limit)
@@ -380,7 +442,7 @@ pub fn recent(limit: usize) -> Vec<SessionSummary> {
         .collect()
 }
 
-/// `-home-kshitiz-dev-glance` -> `glance`
+/// `-home-user-dev-glance` -> `glance`
 fn project_label(dir: &str) -> String {
     dir.rsplit('-').next().filter(|s| !s.is_empty()).unwrap_or(dir).to_string()
 }

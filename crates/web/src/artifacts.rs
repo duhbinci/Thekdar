@@ -13,7 +13,11 @@ fn file_name(path: &str) -> String {
 
 fn dir_of(path: &str) -> String {
     match path.rfind('/') {
-        Some(i) => path[..i].replace("/home/kshitiz", "~"),
+        // `/home/<user>/x` -> `~/x`, so the list does not repeat the home folder on every row.
+        Some(i) => match path[..i].strip_prefix("/home/").and_then(|r| r.split_once('/')) {
+            Some((_, rest)) => format!("~/{rest}"),
+            None => path[..i].to_string(),
+        },
         None => String::new(),
     }
 }
@@ -76,7 +80,9 @@ pub fn Viewer(orch: RwSignal<Option<Orchestrator>>, open: RwSignal<Option<String
     let loaded = RwSignal::new(None::<Artifact>);
     Effect::new(move |_| {
         let Some(path) = open.get() else { return };
-        let Some(id) = orch.with_untracked(|o| o.as_ref().map(|o| o.id.clone())) else { return };
+        let Some(id) = orch.with_untracked(|o| o.as_ref().map(|o| o.id.clone())) else {
+            return;
+        };
         loaded.set(None);
         spawn_local(async move {
             let q = js_sys::encode_uri_component(&path);

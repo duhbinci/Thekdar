@@ -19,7 +19,10 @@ async fn run(args: &[&str], cwd: Option<&Path>) -> Option<Vec<u8>> {
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    let out = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output()).await.ok()?.ok()?;
+    let out = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
     out.status.success().then_some(out.stdout)
 }
 
@@ -27,7 +30,9 @@ pub async fn list(cwd: &Path) -> Vec<SessionInfo> {
     let Some(bytes) = run(&["session", "list", "--format", "json", "-n", "300"], Some(cwd)).await else {
         return Vec::new();
     };
-    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&bytes) else { return Vec::new() };
+    let Ok(Value::Array(items)) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|s| {
@@ -110,7 +115,11 @@ pub fn parse(export: &Value) -> Parsed {
                         .and_then(Value::as_str)
                         .or_else(|| err.as_str())
                         .unwrap_or("The agent reported an error.");
-                    let status = err.get("status").and_then(Value::as_u64).map(|c| format!(" (HTTP {c})")).unwrap_or_default();
+                    let status = err
+                        .get("status")
+                        .and_then(Value::as_u64)
+                        .map(|c| format!(" (HTTP {c})"))
+                        .unwrap_or_default();
                     events.push(Event {
                         at_ms: at,
                         who: Who::Agent,
@@ -143,7 +152,12 @@ pub fn parse(export: &Value) -> Parsed {
                             let output = part
                                 .pointer("/state/content")
                                 .and_then(Value::as_array)
-                                .map(|a| a.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect::<Vec<_>>().join("\n"))
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(|b| b.get("text").and_then(Value::as_str))
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                })
                                 .unwrap_or_default();
                             if matches!(name, "shell" | "bash") {
                                 if let Some(cmd) = part.pointer("/state/input/command").and_then(Value::as_str) {

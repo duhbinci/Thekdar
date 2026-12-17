@@ -30,7 +30,9 @@ const BUILTIN: &[(&str, &str)] = &[
 ];
 
 fn description_of(skill_md: &Path) -> String {
-    let Ok(text) = std::fs::read_to_string(skill_md) else { return String::new() };
+    let Ok(text) = std::fs::read_to_string(skill_md) else {
+        return String::new();
+    };
     let mut lines = text.lines();
     if lines.next().map(str::trim) != Some("---") {
         return String::new();
@@ -53,7 +55,11 @@ fn scan(dir: &Path, out: &mut Vec<CommandInfo>) {
         let name = entry.file_name().to_string_lossy().to_string();
         let md = entry.path().join("SKILL.md");
         if md.is_file() && !out.iter().any(|c| c.name == name) {
-            out.push(CommandInfo { name, description: description_of(&md), runnable: true });
+            out.push(CommandInfo {
+                name,
+                description: description_of(&md),
+                runnable: true,
+            });
         }
     }
 }
@@ -68,11 +74,19 @@ pub fn list(cwd: Option<&str>) -> Vec<CommandInfo> {
     }
     for (name, d) in BUNDLED {
         if !out.iter().any(|c| c.name == *name) {
-            out.push(CommandInfo { name: (*name).into(), description: (*d).into(), runnable: true });
+            out.push(CommandInfo {
+                name: (*name).into(),
+                description: (*d).into(),
+                runnable: true,
+            });
         }
     }
     for (name, d) in BUILTIN {
-        out.push(CommandInfo { name: (*name).into(), description: format!("{d} (terminal only)"), runnable: false });
+        out.push(CommandInfo {
+            name: (*name).into(),
+            description: format!("{d} (terminal only)"),
+            runnable: false,
+        });
     }
     out.sort_by(|a, b| b.runnable.cmp(&a.runnable).then_with(|| a.name.cmp(&b.name)));
     out

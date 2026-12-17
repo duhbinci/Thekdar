@@ -21,7 +21,9 @@ pub async fn post_json<B: Serialize>(url: &str, body: &B) -> u16 {
 
 /// POST JSON; returns the status and the response body as text (an error message, usually).
 pub async fn post_text<B: Serialize>(url: &str, body: &B) -> (u16, String) {
-    let Ok(req) = Request::post(url).json(body) else { return (0, "Could not build the request".into()) };
+    let Ok(req) = Request::post(url).json(body) else {
+        return (0, "Could not build the request".into());
+    };
     match req.send().await {
         Ok(resp) => (resp.status(), resp.text().await.unwrap_or_default()),
         Err(e) => (0, e.to_string()),

@@ -25,7 +25,12 @@ fn transform(ta: &HtmlTextAreaElement, text: RwSignal<String>, placeholder: &str
     let selected = String::from(js.substring(start, end));
     let inner = if selected.is_empty() { placeholder.to_string() } else { selected };
     let replacement = f(&inner);
-    let next = format!("{}{}{}", String::from(js.substring(0, start)), replacement, String::from(js.substring(end, len)));
+    let next = format!(
+        "{}{}{}",
+        String::from(js.substring(0, start)),
+        replacement,
+        String::from(js.substring(end, len))
+    );
     ta.set_value(&next);
     text.set(next);
     let a = start + replacement.encode_utf16().count() as u32;
@@ -64,8 +69,11 @@ impl Target {
 }
 
 fn agent_running(orch: RwSignal<Option<Orchestrator>>, session: &str) -> bool {
-    orch.get_untracked()
-        .is_some_and(|o| o.agents.iter().any(|a| a.opencode_session.as_deref() == Some(session) && a.status == Status::Running))
+    orch.get_untracked().is_some_and(|o| {
+        o.agents
+            .iter()
+            .any(|a| a.opencode_session.as_deref() == Some(session) && a.status == Status::Running)
+    })
 }
 
 /// Deliver queued messages one at a time, oldest first. A message for an agent waits until that
@@ -75,9 +83,12 @@ fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note
     if items.iter().any(|q| q.state == State::Sending) {
         return;
     }
-    let Some(next) = items.into_iter().find(|q| q.state == State::Pending && match &q.target {
-        Target::Agent(session, _) => !agent_running(orch, session),
-        Target::Main(_) => true,
+    let Some(next) = items.into_iter().find(|q| {
+        q.state == State::Pending
+            && match &q.target {
+                Target::Agent(session, _) => !agent_running(orch, session),
+                Target::Main(_) => true,
+            }
     }) else {
         return;
     };
@@ -89,17 +100,29 @@ fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note
     spawn_local(async move {
         let status = match &next.target {
             Target::Agent(session, _) => {
-                api::post_json("/api/agents/send", &SendRequest { opencode_session: session.clone(), text: next.text.clone() }).await
+                api::post_json(
+                    "/api/agents/send",
+                    &SendRequest {
+                        opencode_session: session.clone(),
+                        text: next.text.clone(),
+                    },
+                )
+                .await
             }
             Target::Main(id) => api::post_json(&format!("/api/sessions/{id}/message"), &SendMessage { text: next.text.clone() }).await,
         };
         if status == 202 {
             queue.update(|v| v.retain(|q| q.id != next.id));
-            note.set(Some((true, match next.target {
-                Target::Agent(..) => format!("Sent to {}.", next.target.label()),
-                Target::Main(_) if orch.get_untracked().is_some_and(|o| o.tmux.is_some()) => "Typed into Claude's tmux session.".to_string(),
-                Target::Main(_) => "Saved to Claude's inbox. Claude only sees it if it is watching the inbox.".to_string(),
-            })));
+            note.set(Some((
+                true,
+                match next.target {
+                    Target::Agent(..) => format!("Sent to {}.", next.target.label()),
+                    Target::Main(_) if orch.get_untracked().is_some_and(|o| o.tmux.is_some()) => {
+                        "Typed into Claude's tmux session.".to_string()
+                    }
+                    Target::Main(_) => "Saved to Claude's inbox. Claude only sees it if it is watching the inbox.".to_string(),
+                },
+            )));
         } else {
             queue.update(|v| {
                 if let Some(q) = v.iter_mut().find(|q| q.id == next.id) {
@@ -148,7 +171,12 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
         if rest.contains(char::is_whitespace) {
             return Vec::new();
         }
-        commands.get().into_iter().filter(|c| c.name.starts_with(rest)).take(8).collect::<Vec<_>>()
+        commands
+            .get()
+            .into_iter()
+            .filter(|c| c.name.starts_with(rest))
+            .take(8)
+            .collect::<Vec<_>>()
     });
 
     let menu_rows = move || matches.get().into_iter().enumerate().collect::<Vec<_>>();
@@ -177,15 +205,29 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
             return;
         }
         // Terminal-only built-ins cannot be run by Claude, so say so instead of sending them.
-        if let Some(word) = body.trim_start().strip_prefix('/').map(|r| r.split_whitespace().next().unwrap_or("")) {
+        if let Some(word) = body
+            .trim_start()
+            .strip_prefix('/')
+            .map(|r| r.split_whitespace().next().unwrap_or(""))
+        {
             if commands.get_untracked().iter().any(|c| c.name == word && !c.runnable) {
-                note.set(Some((false, format!("/{word} only works in the Claude Code terminal. Claude can't run it."))));
+                note.set(Some((
+                    false,
+                    format!("/{word} only works in the Claude Code terminal. Claude can't run it."),
+                )));
                 return;
             }
         }
         let id = next_id.get_untracked();
         next_id.set(id + 1);
-        queue.update(|v| v.push(Queued { id, target, text: body, state: State::Pending }));
+        queue.update(|v| {
+            v.push(Queued {
+                id,
+                target,
+                text: body,
+                state: State::Pending,
+            })
+        });
         text.set(String::new());
         note.set(None);
         pump(queue, orch, note);

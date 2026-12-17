@@ -5,10 +5,10 @@ mod commands;
 mod inbox;
 mod mailbox;
 mod mcp;
-mod runtime;
-mod usage;
 mod opencode;
+mod runtime;
 mod transcript;
+mod usage;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path as UrlPath, State};
-use axum::http::StatusCode;
 use axum::http::HeaderMap;
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use thekdar_model::{Agent, Event, Kind, Orchestrator, SendMessage, SendRequest, SessionSummary, Status, Tokens, Who};
@@ -82,8 +82,21 @@ async fn sessions() -> Json<Vec<SessionSummary>> {
     for id in &pending {
         let cwd = runtime::pane_path(id).await;
         let project = cwd.rsplit('/').next().unwrap_or("").to_string();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-        list.insert(0, SessionSummary { id: id.to_string(), project, title: "New chat".into(), modified_ms: now, agent_calls: 0, running: true });
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        list.insert(
+            0,
+            SessionSummary {
+                id: id.to_string(),
+                project,
+                title: "New chat".into(),
+                modified_ms: now,
+                agent_calls: 0,
+                running: true,
+            },
+        );
     }
     Json(list)
 }
@@ -119,7 +132,10 @@ async fn orchestrator(State(cache): State<Shared>, UrlPath(id): UrlPath<String>)
             cwd: Some(runtime::pane_path(&id).await),
             title: "New chat".into(),
             started_ms: None,
-            modified_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
+            modified_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0),
             events: Vec::new(),
             artifacts: Vec::new(),
             tmux: None,
@@ -145,7 +161,12 @@ async fn artifact(
     axum::extract::Query(q): axum::extract::Query<ArtifactQuery>,
 ) -> Result<Json<thekdar_model::Artifact>, StatusCode> {
     let o = built(&cache, &id).await?;
-    o.artifacts.iter().find(|a| a.path == q.path).cloned().map(Json).ok_or(StatusCode::NOT_FOUND)
+    o.artifacts
+        .iter()
+        .find(|a| a.path == q.path)
+        .cloned()
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 
 struct Seed {
@@ -178,12 +199,19 @@ fn seeds_from(calls: &[Call]) -> Vec<Seed> {
             }
             CallKind::PaseoSend { agent, message } => {
                 if let Some(s) = seeds.iter_mut().rev().find(|s| {
-                    s.paseo_agent.as_deref().is_some_and(|id| id.starts_with(agent.as_str()) || agent.starts_with(id))
+                    s.paseo_agent
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with(agent.as_str()) || agent.starts_with(id))
                 }) {
                     s.prompts.push(message.clone());
                 }
             }
-            CallKind::OpencodeRun { title, model, session, prompt } => {
+            CallKind::OpencodeRun {
+                title,
+                model,
+                session,
+                prompt,
+            } => {
                 if let Some(existing) = session
                     .as_ref()
                     .and_then(|sid| seeds.iter_mut().rev().find(|s| s.opencode_session.as_deref() == Some(sid)))
@@ -236,24 +264,65 @@ async fn build(t: transcript::Transcript, cache: Shared) -> Orchestrator {
     let mut events = t.events;
     for (at, text) in inbox::read(&t.id) {
         let pos = events.iter().position(|e| e.at_ms.is_some_and(|x| x > at)).unwrap_or(events.len());
-        events.insert(pos, Event { at_ms: Some(at), who: Who::User, kind: Kind::Instruction, title: "You (Thekdar)".into(), body: text });
+        events.insert(
+            pos,
+            Event {
+                at_ms: Some(at),
+                who: Who::User,
+                kind: Kind::Instruction,
+                title: "You (Thekdar)".into(),
+                body: text,
+            },
+        );
     }
     for msg in mailbox::read_session(&t.id) {
         let at = msg.at_ms;
-        let who = if msg.from.eq_ignore_ascii_case("claude") { Who::Claude } else { Who::Agent };
+        let who = if msg.from.eq_ignore_ascii_case("claude") {
+            Who::Claude
+        } else {
+            Who::Agent
+        };
         let to = msg.to.as_deref().map(|t| format!(" → `{t}`")).unwrap_or_default();
-        let task = msg.channel.split_once('.').map(|(_, task)| format!(" · {task}")).unwrap_or_default();
+        let task = msg
+            .channel
+            .split_once('.')
+            .map(|(_, task)| format!(" · {task}"))
+            .unwrap_or_default();
         let body = format!("**{}**{task} · `{}`{to}\n\n{}", msg.kind, msg.from, msg.text);
         let pos = events.iter().position(|e| e.at_ms.is_some_and(|x| x > at)).unwrap_or(events.len());
-        events.insert(pos, Event { at_ms: Some(at), who, kind: Kind::Reply, title: format!("Mailbox · {}", msg.kind), body });
+        events.insert(
+            pos,
+            Event {
+                at_ms: Some(at),
+                who,
+                kind: Kind::Reply,
+                title: format!("Mailbox · {}", msg.kind),
+                body,
+            },
+        );
     }
-    let ctx = Ctx { cache, sessions, claimed: Mutex::new(HashSet::new()), artifacts: Mutex::new(Vec::new()) };
+    let ctx = Ctx {
+        cache,
+        sessions,
+        claimed: Mutex::new(HashSet::new()),
+        artifacts: Mutex::new(Vec::new()),
+    };
     let mut agents = Vec::new();
     expand(&ctx, seeds, None, 0, &mut agents).await;
     let mut all = t.artifacts;
     all.extend(ctx.artifacts.lock().await.drain(..));
     let artifacts = artifacts::dedupe(all);
-    Orchestrator { id: t.id, cwd: t.cwd, title: t.title, started_ms: t.started_ms, modified_ms: t.modified_ms, events, artifacts, tmux: None, agents }
+    Orchestrator {
+        id: t.id,
+        cwd: t.cwd,
+        title: t.title,
+        started_ms: t.started_ms,
+        modified_ms: t.modified_ms,
+        events,
+        artifacts,
+        tmux: None,
+        agents,
+    }
 }
 
 /// Link each seed to its OpenCode session, then look inside that session for agents it started.
@@ -296,16 +365,20 @@ fn expand<'a>(
                 Some(v) => {
                     let p = opencode::parse(&v);
                     ctx.artifacts.lock().await.extend(
-                        p.files.iter().map(|(path, body, at)| artifacts::make(path, body, *at, Some(seed.title.clone()))),
+                        p.files
+                            .iter()
+                            .map(|(path, body, at)| artifacts::make(path, body, *at, Some(seed.title.clone()))),
                     );
                     if depth < MAX_DEPTH {
                         let calls: Vec<Call> = p
                             .commands
                             .iter()
                             .flat_map(|(ts, cmd, output)| {
-                                transcript::parse_command(cmd)
-                                    .into_iter()
-                                    .map(move |kind| Call { ts_ms: *ts, kind, output: output.clone() })
+                                transcript::parse_command(cmd).into_iter().map(move |kind| Call {
+                                    ts_ms: *ts,
+                                    kind,
+                                    output: output.clone(),
+                                })
                             })
                             .collect();
                         children = seeds_from(&calls);
@@ -340,7 +413,13 @@ fn expand<'a>(
                     events: seed
                         .prompts
                         .into_iter()
-                        .map(|body| Event { at_ms: seed.ts_ms, who: Who::Claude, kind: Kind::Instruction, title: "Instruction".into(), body })
+                        .map(|body| Event {
+                            at_ms: seed.ts_ms,
+                            who: Who::Claude,
+                            kind: Kind::Instruction,
+                            title: "Instruction".into(),
+                            body,
+                        })
                         .collect(),
                 },
             };
@@ -382,7 +461,10 @@ async fn message(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Js
     if transcript::find(&id).is_none() {
         return StatusCode::NOT_FOUND;
     }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
     match inbox::append(&id, now, text) {
         Ok(()) => StatusCode::ACCEPTED,
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -433,7 +515,11 @@ fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
 }
 
 /// Open an existing Claude session in tmux (`claude --resume`), so it keeps running after you disconnect.
-async fn open_session(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Json<thekdar_model::OpenRequest>) -> Reply<serde_json::Value> {
+async fn open_session(
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(req): Json<thekdar_model::OpenRequest>,
+) -> Reply<serde_json::Value> {
     guard(&headers)?;
     if !runtime::valid_id(&id) {
         return Err(bad(StatusCode::BAD_REQUEST, "Bad session id"));
@@ -472,9 +558,14 @@ async fn new_chat(headers: HeaderMap, Json(req): Json<thekdar_model::NewChat>) -
     if req.prompt.as_ref().is_some_and(|p| p.len() > 20_000) {
         return Err(bad(StatusCode::PAYLOAD_TOO_LARGE, "Prompt is too long"));
     }
-    let id = runtime::create(&req.cwd, req.model.as_deref(), req.permission_mode.as_deref(), req.prompt.as_deref())
-        .await
-        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    let id = runtime::create(
+        &req.cwd,
+        req.model.as_deref(),
+        req.permission_mode.as_deref(),
+        req.prompt.as_deref(),
+    )
+    .await
+    .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
     Ok(Json(thekdar_model::NewChatReply { id }))
 }
 
@@ -487,14 +578,22 @@ async fn stop_session(headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Resul
     }
 }
 
-async fn press_keys(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Json<thekdar_model::Keys>) -> Result<StatusCode, (StatusCode, String)> {
+async fn press_keys(
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(req): Json<thekdar_model::Keys>,
+) -> Result<StatusCode, (StatusCode, String)> {
     guard(&headers)?;
-    runtime::send_keys(&id, &req.keys).await.map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    runtime::send_keys(&id, &req.keys)
+        .await
+        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn screen(UrlPath(id): UrlPath<String>) -> Reply<thekdar_model::Screen> {
-    let text = runtime::screen(&id).await.ok_or_else(|| bad(StatusCode::NOT_FOUND, "That session is not running in tmux"))?;
+    let text = runtime::screen(&id)
+        .await
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "That session is not running in tmux"))?;
     Ok(Json(thekdar_model::Screen { text }))
 }
 
@@ -518,7 +617,10 @@ struct UsageQuery {
 }
 
 /// Scanning every transcript is slow, so a result is reused for a minute.
-async fn usage_report(State(cache): State<Shared>, axum::extract::Query(q): axum::extract::Query<UsageQuery>) -> Json<thekdar_model::Usage> {
+async fn usage_report(
+    State(cache): State<Shared>,
+    axum::extract::Query(q): axum::extract::Query<UsageQuery>,
+) -> Json<thekdar_model::Usage> {
     let days = q.days.unwrap_or(7).clamp(1, 90);
     if let Some((at, u)) = cache.lock().await.usage.get(&days) {
         if at.elapsed() < std::time::Duration::from_secs(60) {

@@ -71,10 +71,19 @@ pub fn status_badge(s: Status) -> impl IntoView {
 pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String>>) -> impl IntoView {
     let model = Memo::new(move |_| orch.get().map(|o| model_for(&o, focus.get().as_deref())));
     let items = Memo::new(move |_| {
-        model.get().map(|m| group(m.events).into_iter().enumerate().collect::<Vec<(usize, Item)>>()).unwrap_or_default()
+        model
+            .get()
+            .map(|m| group(m.events).into_iter().enumerate().collect::<Vec<(usize, Item)>>())
+            .unwrap_or_default()
     });
     // Which thread the rows belong to, so rows of another agent are never reused by index.
-    let scope = Memo::new(move |_| format!("{}/{}", orch.with(|o| o.as_ref().map(|o| o.id.clone()).unwrap_or_default()), focus.get().unwrap_or_default()));
+    let scope = Memo::new(move |_| {
+        format!(
+            "{}/{}",
+            orch.with(|o| o.as_ref().map(|o| o.id.clone()).unwrap_or_default()),
+            focus.get().unwrap_or_default()
+        )
+    });
     let scroller = NodeRef::<html::Div>::new();
 
     // Jump to the end when switching threads; follow new messages only if already near the end.
@@ -216,7 +225,11 @@ fn steps_view(events: Vec<Event>, agent: Option<String>) -> AnyView {
     let n = events.len();
     let mut names: Vec<String> = Vec::new();
     for e in &events {
-        let label = if e.kind == Kind::Reasoning { "thinking".to_string() } else { e.title.clone() };
+        let label = if e.kind == Kind::Reasoning {
+            "thinking".to_string()
+        } else {
+            e.title.clone()
+        };
         if !names.contains(&label) {
             names.push(label);
         }
@@ -277,7 +290,11 @@ fn event_view(e: Event, agent: Option<String>) -> AnyView {
                 Who::Agent => ("agent", "D", agent.clone().unwrap_or_else(|| "Agent".into())),
             };
             let html = md::render(&e.body);
-            let class = if who == Who::Claude && agent.is_some() { format!("{class} to-agent") } else { class.to_string() };
+            let class = if who == Who::Claude && agent.is_some() {
+                format!("{class} to-agent")
+            } else {
+                class.to_string()
+            };
             view! {
                 <div class=format!("msg {class}")>
                     <div class="avatar">{avatar}</div>

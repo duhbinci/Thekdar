@@ -13,16 +13,27 @@ pub fn kind_of(path: &str) -> ArtifactKind {
         "md" | "markdown" | "mdx" => ArtifactKind::Markdown,
         "html" | "htm" => ArtifactKind::Html,
         "svg" => ArtifactKind::Svg,
-        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "kt" | "java" | "go" | "c" | "h" | "cpp" | "toml" | "json" | "yaml"
-        | "yml" | "css" | "sh" | "slint" | "sql" | "xml" | "swift" | "rb" | "lua" => ArtifactKind::Code,
+        "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "kt" | "java" | "go" | "c" | "h" | "cpp" | "toml" | "json" | "yaml" | "yml" | "css"
+        | "sh" | "slint" | "sql" | "xml" | "swift" | "rb" | "lua" => ArtifactKind::Code,
         _ => ArtifactKind::Text,
     }
 }
 
 pub fn make(path: &str, content: &str, at_ms: Option<i64>, by: Option<String>) -> Artifact {
     let truncated = content.chars().count() > MAX_CHARS;
-    let content: String = if truncated { content.chars().take(MAX_CHARS).collect() } else { content.to_string() };
-    Artifact { path: path.to_string(), kind: kind_of(path), content, at_ms, by, truncated }
+    let content: String = if truncated {
+        content.chars().take(MAX_CHARS).collect()
+    } else {
+        content.to_string()
+    };
+    Artifact {
+        path: path.to_string(),
+        kind: kind_of(path),
+        content,
+        at_ms,
+        by,
+        truncated,
+    }
 }
 
 /// Body byte-ranges of every heredoc in `cmd` (any command), in order and non-overlapping.
@@ -68,7 +79,9 @@ pub fn heredoc_files(cmd: &str) -> Vec<(String, String)> {
         }
         let path = m[1].trim_matches(|c| c == '"' || c == '\'').to_string();
         // This command's own body, from the matching entry in `bodies`.
-        let Some(&(a, b)) = bodies.iter().find(|&&(a, _)| a == whole.end()) else { continue };
+        let Some(&(a, b)) = bodies.iter().find(|&&(a, _)| a == whole.end()) else {
+            continue;
+        };
         let body = cmd[a..b].to_string();
         if body.trim().is_empty() {
             continue;

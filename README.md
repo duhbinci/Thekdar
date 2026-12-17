@@ -11,6 +11,11 @@ OpenCode agents (DeepSeek, SubQ, …): what Claude told them, what they did, and
 └─────────────────┘ └─────────────────────────┘ └─────────────┘
 ```
 
+## Contributing
+
+Install the hooks once with `pre-commit install` (https://pre-commit.com). They check file hygiene, scan for secrets with
+gitleaks, and run `cargo fmt --check` and `cargo clippy -D warnings` when Rust files change.
+
 ## Run
 
 ```sh

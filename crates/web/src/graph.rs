@@ -68,7 +68,10 @@ pub fn Graph(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String
     let summary = move || {
         let o = orch.get();
         let total = o.as_ref().map(|o| o.agents.len()).unwrap_or(0);
-        let running = o.as_ref().map(|o| o.agents.iter().filter(|a| a.status == Status::Running).count()).unwrap_or(0);
+        let running = o
+            .as_ref()
+            .map(|o| o.agents.iter().filter(|a| a.status == Status::Running).count())
+            .unwrap_or(0);
         format!("{total} agent{} · {running} running", if total == 1 { "" } else { "s" })
     };
 

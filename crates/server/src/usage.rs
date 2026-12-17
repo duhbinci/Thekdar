@@ -10,7 +10,10 @@ use serde_json::Value;
 use thekdar_model::{DayUsage, ModelUsage, ProviderUsage, TokenTotals, Usage};
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 fn add(t: &mut TokenTotals, input: u64, output: u64, cache_read: u64, cache_write: u64) {
@@ -49,10 +52,14 @@ pub fn claude(days: u32) -> ProviderUsage {
                     continue;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
-                let (Some(msg), Some(ts)) = (v.get("message"), v.get("timestamp").and_then(Value::as_str)) else { continue };
-                let (Some(id), Some(model), Some(usage)) =
-                    (msg.get("id").and_then(Value::as_str), msg.get("model").and_then(Value::as_str), msg.get("usage"))
-                else {
+                let (Some(msg), Some(ts)) = (v.get("message"), v.get("timestamp").and_then(Value::as_str)) else {
+                    continue;
+                };
+                let (Some(id), Some(model), Some(usage)) = (
+                    msg.get("id").and_then(Value::as_str),
+                    msg.get("model").and_then(Value::as_str),
+                    msg.get("usage"),
+                ) else {
                     continue;
                 };
                 if model.starts_with('<') {
@@ -63,7 +70,12 @@ pub fn claude(days: u32) -> ProviderUsage {
                     (
                         ts.to_string(),
                         model.to_string(),
-                        [u(usage, "input_tokens"), u(usage, "output_tokens"), u(usage, "cache_read_input_tokens"), u(usage, "cache_creation_input_tokens")],
+                        [
+                            u(usage, "input_tokens"),
+                            u(usage, "output_tokens"),
+                            u(usage, "cache_read_input_tokens"),
+                            u(usage, "cache_creation_input_tokens"),
+                        ],
                     ),
                 );
             }
@@ -127,18 +139,30 @@ pub async fn opencode(days: u32) -> ProviderUsage {
         .args(["stats", "--days", &days.to_string(), "--models", "--cost", "--json"])
         .output()
         .await;
-    let Ok(out) = out else { return unavailable("OpenCode", "The opencode command could not be run") };
+    let Ok(out) = out else {
+        return unavailable("OpenCode", "The opencode command could not be run");
+    };
     if !out.status.success() {
         return unavailable("OpenCode", "opencode stats failed");
     }
-    let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else { return unavailable("OpenCode", "opencode stats gave unreadable output") };
-    let total = totals_from(&v, v.get("steps").and_then(Value::as_u64).unwrap_or(0), v.get("cost").and_then(Value::as_f64));
+    let Ok(v) = serde_json::from_slice::<Value>(&out.stdout) else {
+        return unavailable("OpenCode", "opencode stats gave unreadable output");
+    };
+    let total = totals_from(
+        &v,
+        v.get("steps").and_then(Value::as_u64).unwrap_or(0),
+        v.get("cost").and_then(Value::as_f64),
+    );
     // The same model can appear once per variant (default, max, …); merge them for display.
     let mut merged: HashMap<String, TokenTotals> = HashMap::new();
     for m in v.get("models").and_then(Value::as_array).into_iter().flatten() {
         let id = m.pointer("/model/id").and_then(Value::as_str).unwrap_or("unknown");
         let provider = m.pointer("/model/providerID").and_then(Value::as_str).unwrap_or("");
-        let t = totals_from(m, m.get("steps").and_then(Value::as_u64).unwrap_or(0), m.get("cost").and_then(Value::as_f64));
+        let t = totals_from(
+            m,
+            m.get("steps").and_then(Value::as_u64).unwrap_or(0),
+            m.get("cost").and_then(Value::as_f64),
+        );
         let e = merged.entry(format!("{provider}/{id}")).or_default();
         e.input += t.input;
         e.output += t.output;
@@ -156,7 +180,12 @@ pub async fn opencode(days: u32) -> ProviderUsage {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|d| Some(DayUsage { date: d.get("date")?.as_str()?.to_string(), tokens: d.get("steps").and_then(Value::as_u64).unwrap_or(0) }))
+        .filter_map(|d| {
+            Some(DayUsage {
+                date: d.get("date")?.as_str()?.to_string(),
+                tokens: d.get("steps").and_then(Value::as_u64).unwrap_or(0),
+            })
+        })
         .collect();
     ProviderUsage {
         name: "OpenCode".into(),
@@ -169,6 +198,12 @@ pub async fn opencode(days: u32) -> ProviderUsage {
 }
 
 pub async fn collect(days: u32) -> Usage {
-    let claude = tokio::task::spawn_blocking(move || claude(days)).await.unwrap_or_else(|_| unavailable("Claude Code", "usage scan failed"));
-    Usage { days, generated_ms: now_ms(), providers: vec![claude, opencode(days).await] }
+    let claude = tokio::task::spawn_blocking(move || claude(days))
+        .await
+        .unwrap_or_else(|_| unavailable("Claude Code", "usage scan failed"));
+    Usage {
+        days,
+        generated_ms: now_ms(),
+        providers: vec![claude, opencode(days).await],
+    }
 }

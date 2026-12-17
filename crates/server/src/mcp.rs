@@ -79,17 +79,27 @@ fn call(name: &str, args: &Value) -> Value {
             }
         }
         "mailbox_read" => {
-            let Some(channel) = s("channel") else { return text_result("channel is required".into(), true) };
+            let Some(channel) = s("channel") else {
+                return text_result("channel is required".into(), true);
+            };
             text_result(messages_json(&mailbox::read(channel, n("after").unwrap_or(0))), false)
         }
         "mailbox_wait" => {
-            let Some(channel) = s("channel") else { return text_result("channel is required".into(), true) };
+            let Some(channel) = s("channel") else {
+                return text_result("channel is required".into(), true);
+            };
             if !mailbox::valid_channel(channel) {
                 return text_result("Bad channel name".into(), true);
             }
             let after = n("after").unwrap_or(0);
             let exclude = s("exclude_from").map(str::to_string);
-            let kinds: Vec<String> = args.get("kinds").and_then(Value::as_array).into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
+            let kinds: Vec<String> = args
+                .get("kinds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|k| k.as_str().map(str::to_string))
+                .collect();
             let deadline = Instant::now() + Duration::from_secs(n("timeout_secs").unwrap_or(DEFAULT_WAIT_SECS).clamp(1, MAX_WAIT_SECS));
             loop {
                 let fresh: Vec<mailbox::Msg> = mailbox::read(channel, after)
@@ -115,7 +125,11 @@ fn reply(out: &mut impl Write, id: &Value, result: Value) {
 }
 
 fn error(out: &mut impl Write, id: &Value, code: i64, message: &str) {
-    let _ = writeln!(out, "{}", json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }));
+    let _ = writeln!(
+        out,
+        "{}",
+        json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+    );
     let _ = out.flush();
 }
 

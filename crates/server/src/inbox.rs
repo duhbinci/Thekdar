@@ -29,7 +29,9 @@ pub fn append(session_id: &str, at_ms: i64, text: &str) -> std::io::Result<()> {
 /// Messages sent so far, as (time, text).
 pub fn read(session_id: &str) -> Vec<(i64, String)> {
     let Some(path) = path(session_id) else { return Vec::new() };
-    let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
     raw.lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .filter_map(|v| Some((v.get("at_ms")?.as_i64()?, v.get("text")?.as_str()?.to_string())))

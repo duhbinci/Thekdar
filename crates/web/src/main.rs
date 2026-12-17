@@ -152,7 +152,11 @@ fn App() -> impl IntoView {
 
     let active_rows = move || {
         tick.get();
-        sessions.get().into_iter().filter(|s| is_live(s) && matches_filter(s)).collect::<Vec<_>>()
+        sessions
+            .get()
+            .into_iter()
+            .filter(|s| is_live(s) && matches_filter(s))
+            .collect::<Vec<_>>()
     };
 
     let history_rows = move || {
@@ -160,7 +164,11 @@ fn App() -> impl IntoView {
         let only = agents_only.get();
         let mut rows: Vec<Row> = Vec::new();
         let mut last = "";
-        for s in sessions.get().into_iter().filter(|s| !is_live(s) && matches_filter(s) && (!only || s.agent_calls > 0)) {
+        for s in sessions
+            .get()
+            .into_iter()
+            .filter(|s| !is_live(s) && matches_filter(s) && (!only || s.agent_calls > 0))
+        {
             let label = time::day_label(s.modified_ms);
             if label != last {
                 rows.push(Row::Header(label));

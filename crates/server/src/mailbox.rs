@@ -45,7 +45,10 @@ fn file(channel: &str) -> Option<PathBuf> {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// Append a message; returns its id.
@@ -62,11 +65,20 @@ pub fn post(channel: &str, from: &str, to: Option<&str>, kind: &str, text: &str)
         return Err(format!("text must be 1 to {MAX_TEXT} characters"));
     }
     if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|e| e.to_string())?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .map_err(|e| e.to_string())?;
     }
     let line = serde_json::json!({ "at_ms": now_ms(), "from": from, "to": to, "kind": kind, "text": text });
     // One write call per line keeps concurrent writers from interleaving mid-line.
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| e.to_string())?;
     f.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
     Ok(read(channel, 0).last().map(|m| m.id).unwrap_or(1))
 }
@@ -74,7 +86,9 @@ pub fn post(channel: &str, from: &str, to: Option<&str>, kind: &str, text: &str)
 /// Messages in a channel with an id greater than `after`.
 pub fn read(channel: &str, after: u64) -> Vec<Msg> {
     let Some(path) = file(channel) else { return Vec::new() };
-    let Ok(raw) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
     raw.lines()
         .enumerate()
         .filter_map(|(i, l)| {
