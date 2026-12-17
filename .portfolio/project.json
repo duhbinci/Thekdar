@@ -1,0 +1,23 @@
+{
+  "name": "Thekdar",
+  "tagline": "Watch a Claude Code session hand work to OpenCode agents: what Claude asked, what each agent did, and who started whom.",
+  "summary": "Thekdar (ठेकेदार, Nepali for foreman or contractor) is a local web app for following Claude Code when it delegates to OpenCode agents such as DeepSeek. It reads Claude's transcripts and OpenCode's sessions, then shows each Claude session as a thread beside a graph of the agents it started and the agents they started in turn. From the same page you can message an agent or Claude, resume a session in tmux, and see the files each one wrote. A small MCP mailbox gives Claude and its agents a two-way channel. It runs on your own machine, bound to localhost, with SSH as the way in from elsewhere.",
+  "status": "In development · v0.1.0",
+  "year": "2026",
+  "role": "Solo: design, Rust server and WASM UI",
+  "platforms": ["Linux", "Browser"],
+  "stack": ["Rust", "Axum", "Tokio", "Leptos", "WebAssembly", "Trunk", "MCP", "tmux", "Claude Code", "OpenCode"],
+  "icon": "icon.png",
+  "highlights": [
+    { "title": "The whole chain of agents", "text": "Finds every `opencode run` in a Claude transcript, matches it to the OpenCode session, and follows agents that start agents, four levels deep." },
+    { "title": "Talk back from the page", "text": "Send follow-ups to an agent or to Claude from a queued composer with slash commands; messages to a busy agent wait until it finishes its turn." },
+    { "title": "Claude in tmux", "text": "Resume a session or start a new chat with a chosen model and permission mode; it lives in tmux, so it survives closing the browser or SSH." },
+    { "title": "A mailbox over MCP", "text": "`thekdar mcp` gives Claude and OpenCode agents a shared channel to post tasks, progress, questions and results, and to wait on each other." },
+    { "title": "Files and usage", "text": "See the files each session wrote, with Markdown, HTML and SVG previews, and token use per provider for today, 7 or 30 days." },
+    { "title": "Local by design", "text": "Binds to 127.0.0.1 with no login of its own; SSH is the login. Every process starts from argv with allowlists, never a shell." }
+  ],
+  "screenshots": [],
+  "links": [
+    { "label": "Source", "url": "https://github.com/duhbinci/Thekdar", "primary": true }
+  ]
+}
