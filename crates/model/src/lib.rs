@@ -1,0 +1,99 @@
+//! Wire types shared by the Thekdar server and the WASM web UI.
+
+use serde::{Deserialize, Serialize};
+
+/// One Claude Code session and the agents it spawned.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Orchestrator {
+    pub id: String,
+    pub cwd: Option<String>,
+    pub title: String,
+    pub started_ms: Option<i64>,
+    /// The orchestrator's own thread: what the user asked, what Claude said and did.
+    pub events: Vec<Event>,
+    pub agents: Vec<Agent>,
+}
+
+/// A worker session (OpenCode, reached directly or through Paseo).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    /// Stable key within the orchestrator.
+    pub key: String,
+    /// Key of the agent that started this one; `None` means the Claude orchestrator did.
+    pub parent: Option<String>,
+    pub title: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub opencode_session: Option<String>,
+    pub paseo_agent: Option<String>,
+    pub status: Status,
+    pub created_ms: Option<i64>,
+    pub updated_ms: Option<i64>,
+    pub tokens: Tokens,
+    pub events: Vec<Event>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Status {
+    Running,
+    Done,
+    Failed,
+    /// Launched by the orchestrator but no matching OpenCode session was found.
+    Unlinked,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tokens {
+    pub input: u64,
+    pub output: u64,
+    pub reasoning: u64,
+    pub cache_read: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    pub at_ms: Option<i64>,
+    pub who: Who,
+    pub kind: Kind,
+    /// Short label, e.g. a tool name.
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Who {
+    /// The human at the keyboard.
+    User,
+    /// The Claude orchestrator.
+    Claude,
+    /// The worker agent.
+    Agent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    /// Instruction or follow-up sent to the agent.
+    Instruction,
+    Reasoning,
+    Reply,
+    ToolCall,
+    /// The provider or runtime reported a failure (auth, quota, crash).
+    Error,
+}
+
+/// Entry in the "recent Claude sessions" picker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub project: String,
+    pub title: String,
+    pub modified_ms: i64,
+    pub agent_calls: u32,
+}
+
+/// Body of `POST /api/agents/send`: a follow-up message for a worker session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendRequest {
+    pub opencode_session: String,
+    pub text: String,
+}

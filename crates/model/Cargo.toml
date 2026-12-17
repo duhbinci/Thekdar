@@ -1,0 +1,9 @@
+[package]
+name = "thekdar-model"
+description = "Wire types shared by the Thekdar server and web UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true

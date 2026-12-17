@@ -1,0 +1,20 @@
+[package]
+name = "thekdar-web"
+description = "Thekdar web UI (Rust/WASM, Leptos CSR)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thekdar-model = { path = "../model" }
+serde.workspace = true
+serde_json.workspace = true
+leptos = { version = "0.8", features = ["csr"] }
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document", "Element", "HtmlElement", "HtmlTextAreaElement", "Storage", "Location"] }
+js-sys = "0.3"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+console_error_panic_hook = "0.1"

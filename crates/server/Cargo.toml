@@ -1,0 +1,21 @@
+[package]
+name = "thekdar-server"
+description = "Thekdar API server: reads Claude transcripts and OpenCode sessions, serves the web UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "thekdar"
+path = "src/main.rs"
+
+[dependencies]
+thekdar-model = { path = "../model" }
+serde.workspace = true
+serde_json.workspace = true
+anyhow = "1"
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+shlex = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "net", "time", "sync"] }
+tower-http = { version = "0.6", features = ["fs"] }
