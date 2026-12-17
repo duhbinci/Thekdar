@@ -271,6 +271,16 @@ pub fn NewChatDialog(show: RwSignal<bool>, on_created: Callback<String>) -> impl
     let opts = RwSignal::new(false);
     let model_open = RwSignal::new(false);
     let model_q = RwSignal::new(String::new());
+    // `autofocus` only works while the page loads, so focus the search box when the popover appears.
+    let search_el = NodeRef::<leptos::html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(el) = search_el.get() {
+            gloo_timers::callback::Timeout::new(0, move || {
+                let _ = el.focus();
+            })
+            .forget();
+        }
+    });
     let model_label = move || {
         let m = model.get();
         if m.is_empty() {
@@ -310,23 +320,26 @@ pub fn NewChatDialog(show: RwSignal<bool>, on_created: Callback<String>) -> impl
                             <button class="pill-plus" title="Choose a folder" class:on=move || opts.get()
                                 on:click=move |_| opts.update(|o| *o = !*o)>"+"</button>
                             <button class="pill-send" aria-label="Start chat" disabled=move || busy.get() on:click=move |_| submit()>
-                                {move || if busy.get() { "…" } else { "↑" }}
+                                {move || if busy.get() { view! { <span>"…"</span> }.into_any() } else { view! {
+                                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"
+                                        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path></svg>
+                                }.into_any() }}
                             </button>
                         </div>
                     </div>
                     <div class="under">
                         <button class="under-btn" title="Working directory" on:click=move |_| opts.update(|o| *o = !*o)>
-                            "📁 "{move || cwd.get().rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("~").to_string()}" ▾"
+                            "📁 "{move || cwd.get().rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("~").to_string()}
                         </button>
                         <span class="under-spacer"></span>
                         <div class="pop-wrap">
                             <button class="under-sel" title="Model" on:click=move |_| model_open.update(|o| *o = !*o)>
-                                {move || model_label()}" ▾"
+                                {move || model_label()}
                             </button>
                             <Show when=move || model_open.get()>
                                 <div class="pop-back" on:click=move |_| model_open.set(false)></div>
                                 <div class="model-pop" on:keydown=move |ev| if ev.key() == "Escape" { ev.stop_propagation(); model_open.set(false) }>
-                                    <input class="text" placeholder="Search models" autofocus
+                                    <input class="text" placeholder="Search models" node_ref=search_el
                                         prop:value=move || model_q.get()
                                         on:input=move |ev| model_q.set(event_target_value(&ev)) />
                                     <div class="pop-list">

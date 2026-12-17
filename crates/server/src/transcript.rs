@@ -45,6 +45,10 @@ pub struct Transcript {
     /// Claude's own thread, in order.
     pub events: Vec<Event>,
     pub artifacts: Vec<thekdar_model::Artifact>,
+    /// Model and effort of Claude's latest reply, and when it was written.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub replied_ms: Option<i64>,
 }
 
 fn projects_dir() -> Option<PathBuf> {
@@ -116,6 +120,17 @@ fn result_text(block: &Value) -> String {
     }
 }
 
+/// Model and effort recorded on one of Claude's own replies. Subagent lines and the client's
+/// `<synthetic>` messages say nothing about the session's settings.
+fn reply_settings(line: &Value) -> Option<(String, Option<String>)> {
+    if line.get("type")?.as_str()? != "assistant" || line.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let model = line.pointer("/message/model")?.as_str().filter(|m| !m.starts_with('<'))?;
+    let effort = line.get("effort").and_then(Value::as_str);
+    Some((model.to_string(), effort.map(str::to_string)))
+}
+
 pub fn load(path: &Path) -> anyhow::Result<Transcript> {
     let raw = std::fs::read_to_string(path)?;
     let modified_ms = std::fs::metadata(path)
@@ -126,6 +141,7 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
         .unwrap_or(0);
     let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
     let mut cwd = None;
+    let (mut model, mut effort, mut replied_ms) = (None, None, None);
     let mut title = None;
     let mut started_ms = None;
     let mut seen: HashSet<String> = HashSet::new();
@@ -145,6 +161,11 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
         }
         if title.is_none() {
             title = first_prompt(&v);
+        }
+        if let Some((m, e)) = reply_settings(&v) {
+            model = Some(m);
+            effort = e;
+            replied_ms = parse_ts(&v);
         }
         let fresh = v
             .get("uuid")
@@ -212,6 +233,9 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
         calls,
         events,
         artifacts: crate::artifacts::dedupe(artifacts),
+        model,
+        effort,
+        replied_ms,
     })
 }
 
@@ -450,6 +474,16 @@ fn project_label(dir: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_model_and_effort_from_replies_only() {
+        let reply = serde_json::json!({"type": "assistant", "effort": "high", "message": {"model": "claude-opus-5-5"}});
+        assert_eq!(reply_settings(&reply), Some(("claude-opus-5-5".into(), Some("high".into()))));
+        let synthetic = serde_json::json!({"type": "assistant", "message": {"model": "<synthetic>"}});
+        assert_eq!(reply_settings(&synthetic), None);
+        let sub = serde_json::json!({"type": "assistant", "isSidechain": true, "message": {"model": "claude-haiku-5-5"}});
+        assert_eq!(reply_settings(&sub), None);
+    }
 
     #[test]
     fn parses_paseo_run_with_quoted_prompt() {

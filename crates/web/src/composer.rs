@@ -143,6 +143,33 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
             });
         }
     });
+    // (model, effort) in use, "" while unknown: no reply yet and nothing picked.
+    let current = Memo::new(move |_| {
+        orch.with(|o| {
+            o.as_ref()
+                .map(|o| (o.model.clone().unwrap_or_default(), o.effort.clone().unwrap_or_default()))
+                .unwrap_or_default()
+        })
+    });
+    let model_el = NodeRef::<html::Select>::new();
+    let effort_el = NodeRef::<html::Select>::new();
+    let resync = RwSignal::new(0u32);
+    // Set the value once the options exist; `resync` also puts it back after a refused switch.
+    Effect::new(move |_| {
+        resync.track();
+        models.track();
+        let (model, effort) = current.get();
+        let els = (model_el.get(), effort_el.get());
+        gloo_timers::callback::Timeout::new(0, move || {
+            if let Some(el) = els.0 {
+                el.set_value(&model);
+            }
+            if let Some(el) = els.1 {
+                el.set_value(&effort);
+            }
+        })
+        .forget();
+    });
     // Switch the running session's model or effort by typing Claude's own slash command into it.
     let switch = move |model: Option<String>, effort: Option<String>| {
         let Some(id) = orch.with_untracked(|o| o.as_ref().map(|o| o.id.clone())) else {
@@ -159,6 +186,9 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                         body
                     },
                 )));
+                resync.update(|n| *n = n.wrapping_add(1));
+            } else {
+                tick.update(|t| *t = t.wrapping_add(1));
             }
         });
     };
@@ -240,6 +270,10 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
             .find(|a| a.key == key)
             .and_then(|a| a.opencode_session.map(|s| Target::Agent(s, a.title))),
     });
+
+    // `provider/model` means this tmux session runs OpenCode, which has no `/model <id>` or `/effort` to type.
+    let is_opencode = move || current.with(|c| c.0.contains('/'));
+    let can_switch = Memo::new(move |_| live() && !is_opencode() && matches!(target.get(), Some(Target::Main(_))));
 
     // An agent finishing its turn is what lets its queued messages go out.
     Effect::new(move |_| {
@@ -436,30 +470,34 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                         Some(Target::Agent(_, title)) => view! { <span>"To "<strong>{title}</strong></span> }.into_any(),
                         Some(Target::Main(_)) => {
                             let live = orch.with(|o| o.as_ref().is_some_and(|o| o.tmux.is_some()));
-                            view! { <span>"To "<strong>"Claude"</strong>{if live { " · live in tmux" } else { " · inbox only" }}</span> }.into_any()
+                            let who = if is_opencode() { format!("OpenCode · {}", current.get().0) } else { "Claude".to_string() };
+                            view! { <span>"To "<strong>{who}</strong>{if live { " · live in tmux" } else { " · inbox only" }}</span> }.into_any()
                         }
                         None => view! { <span class="muted">"This agent has no linked OpenCode session, so it can't be messaged."</span> }.into_any(),
                     }}
                     {move || note.get().map(|(ok, m)| view! { <span class=if ok { "note ok" } else { "note err" }>{m}</span> })}
                 </div>
-                <Show when=live fallback=move || view! { <span class="hint">"Enter to send · Shift+Enter for a new line · / for commands"</span> }>
+                <Show when=move || can_switch.get()
+                    fallback=move || view! { <span class="hint">"Enter to send · Shift+Enter for a new line · / for commands"</span> }>
                     <div class="under">
-                        <select class="under-sel" title="Switch this session's model"
-                            on:change=move |ev| {
-                                let v = event_target_value(&ev);
-                                if !v.is_empty() { switch(Some(v), None); }
-                            }>
-                            <option value="" selected=true>"Model"</option>
-                            {move || models.get().map(|m| m.claude.into_iter().map(|c| view! {
-                                <option value=c.id.clone()>{c.label}</option>
-                            }).collect_view())}
+                        <select class="under-sel" title="This session's model" node_ref=model_el
+                            on:change=move |ev| switch(Some(event_target_value(&ev)), None)>
+                            {move || current.get().0.is_empty().then(|| view! { <option value="" disabled=true>"Default model"</option> })}
+                            {move || {
+                                let now = current.get().0;
+                                let list = models.get().map(|m| m.claude).unwrap_or_default();
+                                // A model that is not in the list (an older one, say) still has to be shown.
+                                let extra = (!now.is_empty() && !list.iter().any(|c| c.id == now))
+                                    .then(|| view! { <option value=now.clone()>{now.clone()}</option> });
+                                view! {
+                                    {extra}
+                                    {list.into_iter().map(|c| view! { <option value=c.id.clone()>{c.label}</option> }).collect_view()}
+                                }
+                            }}
                         </select>
-                        <select class="under-sel" title="Switch this session's effort"
-                            on:change=move |ev| {
-                                let v = event_target_value(&ev);
-                                if !v.is_empty() { switch(None, Some(v)); }
-                            }>
-                            <option value="" selected=true>"Effort"</option>
+                        <select class="under-sel" title="This session's effort" node_ref=effort_el
+                            on:change=move |ev| switch(None, Some(event_target_value(&ev)))>
+                            {move || current.get().1.is_empty().then(|| view! { <option value="" disabled=true>"Default effort"</option> })}
                             <option value="low">"Low"</option>
                             <option value="medium">"Medium"</option>
                             <option value="high">"High"</option>

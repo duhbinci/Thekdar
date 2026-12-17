@@ -36,6 +36,27 @@ struct Cache {
     usage: HashMap<u32, (Instant, thekdar_model::Usage)>,
     /// When Thekdar last stopped each session, so reopening it is not mistaken for "open in another terminal".
     closed: HashMap<String, Instant>,
+    /// Model and effort picked in Thekdar, shown until a later reply records the real ones.
+    picked: HashMap<String, Picked>,
+}
+
+#[derive(Default)]
+struct Picked {
+    at_ms: i64,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+impl Cache {
+    fn pick(&mut self, id: &str, model: Option<String>, effort: Option<String>) {
+        let p = self.picked.entry(id.to_string()).or_default();
+        p.at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        p.model = model.filter(|m| !m.is_empty()).or(p.model.take());
+        p.effort = effort.filter(|e| !e.is_empty()).or(p.effort.take());
+    }
 }
 
 type Shared = Arc<Mutex<Cache>>;
@@ -159,11 +180,24 @@ async fn orchestrator(State(cache): State<Shared>, UrlPath(id): UrlPath<String>)
             events: Vec::new(),
             artifacts: Vec::new(),
             tmux: None,
+            model: None,
+            effort: None,
+            replied_ms: None,
             agents: Vec::new(),
         },
         Err(e) => return Err(e),
     };
     out.tmux = tmux;
+    {
+        let mut guard = cache.lock().await;
+        if guard.picked.get(&id).is_some_and(|p| out.replied_ms.is_some_and(|r| r > p.at_ms)) {
+            guard.picked.remove(&id);
+        }
+        if let Some(p) = guard.picked.get(&id) {
+            out.model = p.model.clone().or(out.model);
+            out.effort = p.effort.clone().or(out.effort);
+        }
+    }
     for a in &mut out.artifacts {
         a.content.clear();
     }
@@ -341,6 +375,9 @@ async fn build(t: transcript::Transcript, cache: Shared) -> Orchestrator {
         events,
         artifacts,
         tmux: None,
+        model: t.model,
+        effort: t.effort,
+        replied_ms: t.replied_ms,
         agents,
     }
 }
@@ -605,7 +642,11 @@ async fn open_session(
     Ok(Json(serde_json::json!({ "tmux": runtime::name(&id), "started": true })))
 }
 
-async fn new_chat(headers: HeaderMap, Json(req): Json<thekdar_model::NewChat>) -> Reply<thekdar_model::NewChatReply> {
+async fn new_chat(
+    State(cache): State<Shared>,
+    headers: HeaderMap,
+    Json(req): Json<thekdar_model::NewChat>,
+) -> Reply<thekdar_model::NewChatReply> {
     guard(&headers)?;
     if req.prompt.as_ref().is_some_and(|p| p.len() > 20_000) {
         return Err(bad(StatusCode::PAYLOAD_TOO_LARGE, "Prompt is too long"));
@@ -619,6 +660,7 @@ async fn new_chat(headers: HeaderMap, Json(req): Json<thekdar_model::NewChat>) -
     )
     .await
     .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    cache.lock().await.pick(&id, req.model, req.effort);
     Ok(Json(thekdar_model::NewChatReply { id }))
 }
 
@@ -637,6 +679,7 @@ async fn stop_session(
 }
 
 async fn switch_model(
+    State(cache): State<Shared>,
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
     Json(req): Json<thekdar_model::SwitchModel>,
@@ -645,6 +688,7 @@ async fn switch_model(
     runtime::switch(&id, req.model.as_deref(), req.effort.as_deref())
         .await
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    cache.lock().await.pick(&id, req.model, req.effort);
     Ok(StatusCode::NO_CONTENT)
 }
 

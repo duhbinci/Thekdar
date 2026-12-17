@@ -18,6 +18,14 @@ pub struct Orchestrator {
     /// Name of the tmux session running this Claude session, when Thekdar started one.
     #[serde(default)]
     pub tmux: Option<String>,
+    /// Model and effort of the latest reply, or what they were switched to since.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// When the latest reply was written.
+    #[serde(default)]
+    pub replied_ms: Option<i64>,
     pub agents: Vec<Agent>,
 }
 
