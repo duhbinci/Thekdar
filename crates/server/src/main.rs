@@ -6,6 +6,7 @@ mod inbox;
 mod mailbox;
 mod mcp;
 mod opencode;
+mod phone;
 mod runtime;
 mod transcript;
 mod usage;
@@ -59,11 +60,28 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/sessions/{id}/open", post(open_session))
         .route("/api/sessions/{id}/stop", post(stop_session))
         .route("/api/sessions/{id}/keys", post(press_keys))
+        .route("/api/sessions/{id}/model", post(switch_model))
         .route("/api/sessions/{id}/screen", get(screen))
         .route("/api/chats", post(new_chat))
         .route("/api/dirs", get(dirs))
         .route("/api/models", get(models))
         .route("/api/usage", get(usage_report))
+        .route("/api/phone/devices", get(phone_devices))
+        .route("/api/phone/apks", get(phone_apks))
+        .route("/api/phone/{serial}/screen.png", get(phone_screen))
+        .route("/api/phone/{serial}/tap", post(phone_tap))
+        .route("/api/phone/{serial}/swipe", post(phone_swipe))
+        .route("/api/phone/{serial}/key", post(phone_key))
+        .route("/api/phone/{serial}/text", post(phone_text))
+        .route("/api/phone/{serial}/install", post(phone_install))
+        .route("/api/phone/{serial}/uninstall", post(phone_uninstall))
+        .route("/api/phone/{serial}/launch", post(phone_launch))
+        .route("/api/phone/{serial}/stop", post(phone_stop))
+        .route("/api/phone/{serial}/clear-data", post(phone_clear_data))
+        .route("/api/phone/{serial}/grant", post(phone_grant))
+        .route("/api/phone/{serial}/revoke", post(phone_revoke))
+        .route("/api/phone/{serial}/logcat", get(phone_logcat))
+        .route("/api/phone/{serial}/logcat/clear", post(phone_logcat_clear))
         .fallback_service(ServeDir::new(&dist).fallback(ServeFile::new(index)))
         .with_state(Shared::default());
 
@@ -571,6 +589,7 @@ async fn new_chat(headers: HeaderMap, Json(req): Json<thekdar_model::NewChat>) -
         &req.cwd,
         req.model.as_deref(),
         req.permission_mode.as_deref(),
+        req.effort.as_deref(),
         req.prompt.as_deref(),
     )
     .await
@@ -590,6 +609,18 @@ async fn stop_session(
     } else {
         Err(bad(StatusCode::NOT_FOUND, "That session is not running in tmux"))
     }
+}
+
+async fn switch_model(
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(req): Json<thekdar_model::SwitchModel>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    guard(&headers)?;
+    runtime::switch(&id, req.model.as_deref(), req.effort.as_deref())
+        .await
+        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn press_keys(
@@ -644,4 +675,100 @@ async fn usage_report(
     let u = usage::collect(days).await;
     cache.lock().await.usage.insert(days, (Instant::now(), u.clone()));
     Json(u)
+}
+
+// ---- phone (adb) ----
+
+async fn phone_devices() -> Reply<Vec<thekdar_model::Device>> {
+    phone::devices().await.map(Json).map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+}
+
+async fn phone_apks() -> Json<Vec<thekdar_model::ApkInfo>> {
+    Json(tokio::task::spawn_blocking(phone::list_apks).await.unwrap_or_default())
+}
+
+async fn phone_screen(UrlPath(serial): UrlPath<String>) -> Result<impl axum::response::IntoResponse, (StatusCode, String)> {
+    if !phone::valid_serial(&serial) {
+        return Err(bad(StatusCode::BAD_REQUEST, "Bad device serial"));
+    }
+    let png = phone::screenshot(&serial).await.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "image/png"),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        png,
+    ))
+}
+
+type PhoneReply = Reply<thekdar_model::PhoneOutput>;
+
+async fn phone_tap(headers: HeaderMap, UrlPath(s): UrlPath<String>, Json(t): Json<thekdar_model::Tap>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::tap(&s, t.x, t.y).await))
+}
+
+async fn phone_swipe(headers: HeaderMap, UrlPath(s): UrlPath<String>, Json(w): Json<thekdar_model::Swipe>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::swipe(&s, w.x1, w.y1, w.x2, w.y2, w.ms).await))
+}
+
+async fn phone_key(headers: HeaderMap, UrlPath(s): UrlPath<String>, Json(k): Json<thekdar_model::PhoneKey>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::key(&s, &k.key).await))
+}
+
+async fn phone_text(headers: HeaderMap, UrlPath(s): UrlPath<String>, Json(t): Json<thekdar_model::PhoneText>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::text(&s, &t.text).await))
+}
+
+async fn phone_install(headers: HeaderMap, UrlPath(s): UrlPath<String>, Json(r): Json<thekdar_model::InstallApk>) -> PhoneReply {
+    guard(&headers)?;
+    let apk = phone::resolve_apk(&r.apk).map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(phone::install(&s, &apk).await))
+}
+
+async fn phone_uninstall(headers: HeaderMap, UrlPath(s): UrlPath<String>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::uninstall(&s).await))
+}
+
+async fn phone_launch(headers: HeaderMap, UrlPath(s): UrlPath<String>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::launch(&s).await))
+}
+
+async fn phone_stop(headers: HeaderMap, UrlPath(s): UrlPath<String>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::force_stop(&s).await))
+}
+
+async fn phone_clear_data(headers: HeaderMap, UrlPath(s): UrlPath<String>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::clear_data(&s).await))
+}
+
+async fn phone_grant(headers: HeaderMap, UrlPath(s): UrlPath<String>, Json(g): Json<thekdar_model::GrantPermission>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::grant(&s, &g.permission, true).await))
+}
+
+async fn phone_revoke(headers: HeaderMap, UrlPath(s): UrlPath<String>, Json(g): Json<thekdar_model::GrantPermission>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::grant(&s, &g.permission, false).await))
+}
+
+#[derive(serde::Deserialize)]
+struct LogQuery {
+    all: Option<bool>,
+}
+
+async fn phone_logcat(UrlPath(s): UrlPath<String>, axum::extract::Query(q): axum::extract::Query<LogQuery>) -> PhoneReply {
+    Ok(Json(phone::logcat(&s, q.all.unwrap_or(false)).await))
+}
+
+async fn phone_logcat_clear(headers: HeaderMap, UrlPath(s): UrlPath<String>) -> PhoneReply {
+    guard(&headers)?;
+    Ok(Json(phone::clear_logcat(&s).await))
 }

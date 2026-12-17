@@ -86,16 +86,20 @@ pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Strin
     });
     let scroller = NodeRef::<html::Div>::new();
 
-    // Jump to the end when switching threads; follow new messages only if already near the end.
+    // Whether the reader is at the end, judged on each scroll. Checking after new content has rendered
+    // would miss it: one tall message pushes the end further than any threshold.
+    let pinned = RwSignal::new(true);
+
+    // Jump to the end when switching threads; follow new messages while pinned to the end.
     Effect::new(move |prev: Option<(Option<String>, usize)>| -> (Option<String>, usize) {
         let key = focus.get();
         let len = model.get().map(|m| m.events.len()).unwrap_or(0);
         let switched = prev.as_ref().map(|(k, _)| k != &key).unwrap_or(true);
         Timeout::new(0, move || {
             if let Some(el) = scroller.get_untracked() {
-                let near_end = el.scroll_height() - el.scroll_top() - el.client_height() < 120;
-                if switched || near_end {
+                if switched || pinned.get_untracked() {
                     el.set_scroll_top(el.scroll_height());
+                    pinned.set(true);
                 }
             }
         })
@@ -163,7 +167,11 @@ pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Strin
                 </div>
             })}
         </header>
-        <div class="thread" node_ref=scroller>
+        <div class="thread" node_ref=scroller on:scroll=move |_| {
+            if let Some(el) = scroller.get_untracked() {
+                pinned.set(el.scroll_height() - el.scroll_top() - el.client_height() < 80);
+            }
+        }>
             // The <For> lives outside any reactive closure, so an update only builds rows whose key is new.
             <For
                 each=move || items.get()
@@ -268,7 +276,7 @@ fn event_view(e: Event, agent: Option<String>) -> AnyView {
                     <span class="tool-preview ellipsis">{preview(&e.body)}</span>
                     <span class="clock">{clock}</span>
                 </summary>
-                <pre>{e.body.clone()}</pre>
+                <pre class="hl" inner_html=crate::highlight::highlight(&e.body, crate::highlight::tool_lang(&e.title, &e.body))></pre>
             </details>
         }
         .into_any(),

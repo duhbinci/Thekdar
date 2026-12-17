@@ -86,7 +86,8 @@ pub fn list_dir(raw: &str) -> Result<DirListing, String> {
     })
 }
 
-const PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "plan"];
+const PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "auto", "plan"];
+const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 pub fn valid_model(m: &str) -> bool {
     !m.is_empty() && m.len() <= 80 && !m.starts_with('-') && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-/:[]".contains(c))
@@ -221,7 +222,13 @@ pub async fn resume(id: &str, cwd: &Path) -> Result<(), String> {
     start(id, cwd, &["--resume".to_string(), id.to_string()]).await
 }
 
-pub async fn create(cwd: &str, model: Option<&str>, mode: Option<&str>, prompt: Option<&str>) -> Result<String, String> {
+pub async fn create(
+    cwd: &str,
+    model: Option<&str>,
+    mode: Option<&str>,
+    effort: Option<&str>,
+    prompt: Option<&str>,
+) -> Result<String, String> {
     let dir = resolve_dir(cwd)?;
     let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
         .map_err(|e| e.to_string())?
@@ -241,6 +248,13 @@ pub async fn create(cwd: &str, model: Option<&str>, mode: Option<&str>, prompt: 
         }
         args.push("--permission-mode".into());
         args.push(p.into());
+    }
+    if let Some(e) = effort.filter(|e| !e.is_empty()) {
+        if !EFFORTS.contains(&e) {
+            return Err("Unknown effort level".into());
+        }
+        args.push("--effort".into());
+        args.push(e.into());
     }
     if let Some(p) = prompt.map(str::trim).filter(|p| !p.is_empty()) {
         // After `--` so a prompt that starts with a dash is not read as a flag.
@@ -274,6 +288,29 @@ pub async fn send_text(id: &str, text: &str) -> Result<(), String> {
     } else {
         Err("tmux could not press Enter".into())
     }
+}
+
+/// Switch a running session's model and/or effort by typing Claude Code's own slash commands.
+pub async fn switch(id: &str, model: Option<&str>, effort: Option<&str>) -> Result<(), String> {
+    let model = model.filter(|m| !m.is_empty());
+    let effort = effort.filter(|e| !e.is_empty());
+    if model.is_none() && effort.is_none() {
+        return Err("Nothing to change".into());
+    }
+    if model.is_some_and(|m| !valid_model(m)) {
+        return Err("That model name is not allowed".into());
+    }
+    if effort.is_some_and(|e| !EFFORTS.contains(&e)) {
+        return Err("Unknown effort level".into());
+    }
+    if let Some(m) = model {
+        send_text(id, &format!("/model {m}")).await?;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+    }
+    if let Some(e) = effort {
+        send_text(id, &format!("/effort {e}")).await?;
+    }
+    Ok(())
 }
 
 const ALLOWED_KEYS: &[&str] = &[

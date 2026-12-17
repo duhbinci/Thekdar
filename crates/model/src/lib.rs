@@ -151,6 +151,7 @@ pub struct NewChat {
     pub cwd: String,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    pub effort: Option<String>,
     pub prompt: Option<String>,
 }
 
@@ -164,6 +165,13 @@ pub struct NewChatReply {
 pub struct OpenRequest {
     /// Open even though the session looks active in another terminal.
     pub force: bool,
+}
+
+/// Body of `POST /api/sessions/{id}/model`: switch a running session's model and/or effort.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SwitchModel {
+    pub model: Option<String>,
+    pub effort: Option<String>,
 }
 
 /// Body of `POST /api/sessions/{id}/keys`: named keys for a prompt Claude is waiting on.
@@ -237,4 +245,66 @@ pub struct Usage {
     pub days: u32,
     pub generated_ms: i64,
     pub providers: Vec<ProviderUsage>,
+}
+
+/// An Android device visible to adb.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub serial: String,
+    /// adb's state: `device`, `unauthorized`, `offline`, `no permissions`, …
+    pub state: String,
+    pub model: String,
+    pub android: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tap {
+    pub x: u32,
+    pub y: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Swipe {
+    pub x1: u32,
+    pub y1: u32,
+    pub x2: u32,
+    pub y2: u32,
+    pub ms: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhoneKey {
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhoneText {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstallApk {
+    pub apk: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantPermission {
+    pub permission: String,
+}
+
+/// Text output of an adb action (what it printed, or why it failed).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhoneOutput {
+    pub ok: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ApkInfo {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified_ms: i64,
 }

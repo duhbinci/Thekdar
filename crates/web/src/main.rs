@@ -5,6 +5,7 @@ mod api;
 mod artifacts;
 mod composer;
 mod graph;
+mod highlight;
 mod md;
 mod runtime;
 mod settings;
@@ -271,6 +272,7 @@ fn App() -> impl IntoView {
                     <runtime::Dock orch=orch tick=tick />
                     <composer::Composer orch=orch focus=focus />
                 </Show>
+                <runtime::NewChatDialog show=show_new on_created=Callback::new(move |id: String| pick(id)) />
             </main>
 
             <aside class="right">
@@ -303,7 +305,6 @@ fn App() -> impl IntoView {
                     }
                 }}
             </aside>
-            <runtime::NewChatDialog show=show_new on_created=Callback::new(move |id: String| pick(id)) />
         </div>
     }
 }

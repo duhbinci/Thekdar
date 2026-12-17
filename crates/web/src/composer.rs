@@ -1,11 +1,9 @@
 //! Bottom chat box: markdown toolbar, preview, and sending a follow-up to the focused agent.
 
-use js_sys::JsString;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use thekdar_model::{CommandInfo, Orchestrator, SendMessage, SendRequest, Status};
-use web_sys::HtmlTextAreaElement;
 
 use crate::{api, md};
 
@@ -13,33 +11,6 @@ use crate::{api, md};
 enum Target {
     Agent(String, String),
     Main(String),
-}
-
-/// Replace the textarea selection with `f(selection)`, then re-select the replacement.
-/// Offsets are UTF-16 code units, which is what the DOM selection API uses.
-fn transform(ta: &HtmlTextAreaElement, text: RwSignal<String>, placeholder: &str, f: impl Fn(&str) -> String) {
-    let js = JsString::from(ta.value().as_str());
-    let len = js.length();
-    let start = ta.selection_start().ok().flatten().unwrap_or(len).min(len);
-    let end = ta.selection_end().ok().flatten().unwrap_or(len).clamp(start, len);
-    let selected = String::from(js.substring(start, end));
-    let inner = if selected.is_empty() { placeholder.to_string() } else { selected };
-    let replacement = f(&inner);
-    let next = format!(
-        "{}{}{}",
-        String::from(js.substring(0, start)),
-        replacement,
-        String::from(js.substring(end, len))
-    );
-    ta.set_value(&next);
-    text.set(next);
-    let a = start + replacement.encode_utf16().count() as u32;
-    let _ = ta.focus();
-    let _ = ta.set_selection_range(a, a);
-}
-
-fn prefix_lines(s: &str, p: &str) -> String {
-    s.lines().map(|l| format!("{p}{l}")).collect::<Vec<_>>().join("\n")
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -137,7 +108,6 @@ fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note
 #[component]
 pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String>>) -> impl IntoView {
     let text = RwSignal::new(String::new());
-    let preview = RwSignal::new(false);
     let note = RwSignal::new(None::<(bool, String)>);
     let queue = RwSignal::new(Vec::<Queued>::new());
     let next_id = RwSignal::new(0u32);
@@ -233,14 +203,22 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
         pump(queue, orch, note);
     };
 
-    let tool = move |label: &'static str, hint: &'static str, f: fn(&HtmlTextAreaElement, RwSignal<String>)| {
-        view! {
-            <button class="tb" title=hint type="button" on:click=move |_| {
-                if let Some(ta) = area.get_untracked() {
-                    f(&ta, text);
-                }
-            }>{label}</button>
-        }
+    // A live preview appears by itself once the draft uses markdown; plain text needs none.
+    let has_markdown = move || {
+        let t = text.get();
+        t.contains("```")
+            || t.contains("**")
+            || t.contains('`')
+            || t.contains("](")
+            || t.lines().any(|l| {
+                let l = l.trim_start();
+                l.starts_with("# ")
+                    || l.starts_with("## ")
+                    || l.starts_with("- ")
+                    || l.starts_with("* ")
+                    || l.starts_with("> ")
+                    || l.starts_with("1. ")
+            })
     };
 
     view! {
@@ -302,8 +280,9 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                         } />
                 </div>
             </Show>
-            <Show when=move || !preview.get()
-                fallback=move || view! { <div class="preview md" inner_html=move || md::render(&text.get())></div> }>
+            <Show when=has_markdown>
+                <div class="preview md" inner_html=move || md::render(&text.get())></div>
+            </Show>
                 <textarea class="input" node_ref=area rows="3"
                     placeholder="Message… Enter sends, Shift+Enter adds a line. Markdown works."
                     prop:value=move || text.get()
@@ -337,20 +316,8 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                             send();
                         }
                     }></textarea>
-            </Show>
                 <div class="composer-row">
-                    <div class="toolbar">
-                    {tool("B", "Bold", |ta, t| transform(ta, t, "bold", |s| format!("**{s}**")))}
-                    {tool("I", "Italic", |ta, t| transform(ta, t, "italic", |s| format!("*{s}*")))}
-                    {tool("S", "Strikethrough", |ta, t| transform(ta, t, "text", |s| format!("~~{s}~~")))}
-                    {tool("</>", "Inline code", |ta, t| transform(ta, t, "code", |s| format!("`{s}`")))}
-                    {tool("{ }", "Code block", |ta, t| transform(ta, t, "code", |s| format!("\n```\n{s}\n```\n")))}
-                    {tool("Link", "Link", |ta, t| transform(ta, t, "text", |s| format!("[{s}](https://)")))}
-                    {tool("❝", "Quote", |ta, t| transform(ta, t, "quote", |s| prefix_lines(s, "> ")))}
-                    {tool("• List", "Bulleted list", |ta, t| transform(ta, t, "item", |s| prefix_lines(s, "- ")))}
-                        <button class="tb preview-toggle" class:on=move || preview.get() type="button"
-                            title="Preview the formatted message" on:click=move |_| preview.update(|p| *p = !*p)>"Preview"</button>
-                    </div>
+                    <span class="composer-spacer"></span>
                     <button class="send round" title="Send (Enter)" aria-label="Send"
                         disabled=move || target.get().is_none() || text.get().trim().is_empty()
                         on:click=move |_| send()>

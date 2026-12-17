@@ -1,7 +1,7 @@
 //! Markdown to HTML for chat bubbles. Raw HTML in the source is shown as text, and only
 //! http(s)/mailto/anchor links survive, so agent output can never inject markup or scripts.
 
-use pulldown_cmark::{html, CowStr, Event, Options, Parser, Tag};
+use pulldown_cmark::{html, CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
 
 fn safe_url(url: CowStr<'_>) -> CowStr<'_> {
     let ok = ["http://", "https://", "mailto:", "#"].iter().any(|p| url.starts_with(p));
@@ -39,6 +39,32 @@ pub fn render(src: &str) -> String {
             id,
         }),
         other => other,
+    });
+    // Fenced code blocks are highlighted (every character escaped); everything else is plain markdown.
+    let mut lang: Option<String> = None;
+    let mut code = String::new();
+    let events = events.filter_map(|e| match e {
+        Event::Start(Tag::CodeBlock(kind)) => {
+            lang = Some(match kind {
+                CodeBlockKind::Fenced(l) => l.split_whitespace().next().unwrap_or("").to_string(),
+                CodeBlockKind::Indented => String::new(),
+            });
+            code.clear();
+            None
+        }
+        Event::End(TagEnd::CodeBlock) => {
+            let l = lang.take().unwrap_or_default();
+            let cls: String = l.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+            let h = crate::highlight::highlight(&code, &l);
+            Some(Event::Html(CowStr::from(format!(
+                "<pre class=\"hl\"><code class=\"language-{cls}\">{h}</code></pre>\n"
+            ))))
+        }
+        Event::Text(t) if lang.is_some() => {
+            code.push_str(&t);
+            None
+        }
+        other => Some(other),
     });
     let mut out = String::new();
     html::push_html(&mut out, events);
