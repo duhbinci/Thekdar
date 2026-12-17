@@ -62,6 +62,57 @@ agent finishes its turn, because two `opencode run` calls on one session would o
   bundled ones. Terminal-only built-ins (`/rename`, `/compact`, `/clear`, `/model`, …) are listed but struck through;
   Claude cannot run them, so the composer refuses to send them. The bundled list is hardcoded and can drift.
 
+## Claude in tmux
+
+Select a session and press **Open in tmux** to resume it (`claude --resume <id>`) in a tmux session called
+`thekdar-<session-id>`. **New chat** starts a fresh one in a folder you pick, with a model and permission mode.
+Because it runs in tmux it survives closing the browser, SSH, and restarting Thekdar (new tmux servers start in their
+own systemd scope). From a terminal: `tmux attach -t thekdar-<session-id>`.
+
+- **Messages** from the composer are pasted into that session and Enter is pressed. Without a tmux session they go to
+  the inbox file instead (see Sending).
+- **Terminal** shows the last screen with buttons for the keys a prompt may need (Enter, Esc, arrows, 1-3, y, n,
+  Ctrl-C). Claude asks "do you trust this folder" and permission questions there; Thekdar never answers them for you.
+- **Active elsewhere:** opening is refused with a warning when the transcript changed in the last 45 seconds, since two
+  Claude processes on one session interleave their writes. You can override it.
+- **Safety:** everything is built from argv, never a shell. Folders must be inside your home directory, models and
+  permission modes are checked against allowlists, only named keys can be sent, and POSTs are same-origin only. These
+  endpoints start processes as you, so keep the server on localhost.
+
+## Usage
+
+**Settings & usage** shows token counts per provider for today, 7 or 30 days: Claude Code from its transcripts
+(de-duplicated by message id) and OpenCode from `opencode stats`. These are tokens used, not allowance left: neither
+tool exposes plan limits on this machine.
+
+## Mailbox
+
+A two-way channel between Claude and its agents, stored as append-only files in
+`~/.local/share/thekdar/mailbox/<channel>.jsonl`. A channel is a Claude session id, optionally followed by
+`.task-name`, and the session's thread shows every channel that starts with its id. `thekdar mcp` serves it over MCP
+(stdio) with three tools:
+
+- `mailbox_post(channel, kind, text, from?, to?)` where kind is task, progress, question, answer, result or note
+- `mailbox_wait(channel, after?, timeout_secs?, exclude_from?, kinds?)` blocks until something newer than `after`
+  arrives (default wait 120 s, max 600 s) and returns it
+- `mailbox_read(channel, after?)`
+
+Register it once per tool:
+
+```sh
+claude mcp add --scope user thekdar -- ~/.local/bin/thekdar mcp
+```
+
+For OpenCode, add to `~/.config/opencode/opencode.json` (format from OpenCode's docs, not verified here):
+
+```json
+{ "mcp": { "thekdar": { "type": "local", "command": ["/home/<you>/.local/bin/thekdar", "mcp"], "enabled": true } } }
+```
+
+Then tell Claude to hand work out with the channel in the prompt, for example: "Use the thekdar mailbox on channel
+`<session-id>.fix-login`: post progress as you go and a `result` when done", and to `mailbox_wait` on it.
+Nothing starts these exchanges automatically yet.
+
 ## Files
 
 The right sidebar's **Files** tab lists files the session wrote: Claude's `Write` calls and `cat > file <<EOF`
@@ -77,5 +128,7 @@ not the official logo.
 
 ## Not built yet
 
-The two-way mailbox (task, wait, progress, question, result) with MCP servers for Claude Code and OpenCode, so Claude
-can wait on an agent and receive its status instead of polling.
+- Delegating through the mailbox without writing the channel into the prompt by hand (a helper that starts an OpenCode
+  agent already wired to a channel).
+- Plan limits ("5 hours left") per provider: not exposed locally.
+- Browsing or resuming OpenCode's own sessions as chats. Only Claude Code sessions are listed.

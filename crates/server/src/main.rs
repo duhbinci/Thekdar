@@ -3,6 +3,8 @@
 mod artifacts;
 mod commands;
 mod inbox;
+mod mailbox;
+mod mcp;
 mod runtime;
 mod usage;
 mod opencode;
@@ -37,6 +39,10 @@ type Shared = Arc<Mutex<Cache>>;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // `thekdar mcp` is the mailbox as an MCP server on stdio; it never starts the web server.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return Ok(tokio::task::spawn_blocking(mcp::run).await?);
+    }
     let addr = std::env::var("THEKDAR_ADDR").unwrap_or_else(|_| "127.0.0.1:4747".into());
     let dist = PathBuf::from(std::env::var("THEKDAR_DIST").unwrap_or_else(|_| "crates/web/dist".into()));
     let index = dist.join("index.html");
@@ -231,6 +237,15 @@ async fn build(t: transcript::Transcript, cache: Shared) -> Orchestrator {
     for (at, text) in inbox::read(&t.id) {
         let pos = events.iter().position(|e| e.at_ms.is_some_and(|x| x > at)).unwrap_or(events.len());
         events.insert(pos, Event { at_ms: Some(at), who: Who::User, kind: Kind::Instruction, title: "You (Thekdar)".into(), body: text });
+    }
+    for msg in mailbox::read_session(&t.id) {
+        let at = msg.at_ms;
+        let who = if msg.from.eq_ignore_ascii_case("claude") { Who::Claude } else { Who::Agent };
+        let to = msg.to.as_deref().map(|t| format!(" → `{t}`")).unwrap_or_default();
+        let task = msg.channel.split_once('.').map(|(_, task)| format!(" · {task}")).unwrap_or_default();
+        let body = format!("**{}**{task} · `{}`{to}\n\n{}", msg.kind, msg.from, msg.text);
+        let pos = events.iter().position(|e| e.at_ms.is_some_and(|x| x > at)).unwrap_or(events.len());
+        events.insert(pos, Event { at_ms: Some(at), who, kind: Kind::Reply, title: format!("Mailbox · {}", msg.kind), body });
     }
     let ctx = Ctx { cache, sessions, claimed: Mutex::new(HashSet::new()), artifacts: Mutex::new(Vec::new()) };
     let mut agents = Vec::new();
