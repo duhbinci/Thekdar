@@ -6,6 +6,7 @@ mod artifacts;
 mod composer;
 mod graph;
 mod md;
+mod runtime;
 mod thread;
 mod time;
 
@@ -63,6 +64,7 @@ fn session_button(s: SessionSummary, selected: RwSignal<Option<String>>, pick: i
                 <Show when=move || live><span class="live-tag">"Live"</span></Show>
             </div>
             <div class="session-meta">
+                {s.running.then(|| view! { <span class="chip tmux">"tmux"</span> })}
                 <span class="chip">{s.project.clone()}</span>
                 <span>{time::ago(s.modified_ms)}</span>
                 <Show when=move || { calls > 0 }><span class="count">{calls}" agents"</span></Show>
@@ -87,6 +89,7 @@ fn App() -> impl IntoView {
     let agents_only = RwSignal::new(store_get("thekdar.agents_only").as_deref() == Some("1"));
     let history_open = RwSignal::new(store_get("thekdar.history").as_deref() == Some("1"));
     let left_open = RwSignal::new(store_get("thekdar.left").as_deref() != Some("0"));
+    let show_new = RwSignal::new(false);
     let right_tab = RwSignal::new(false); // false: Agents, true: Files
     let art_open = RwSignal::new(None::<String>);
     let right_open = RwSignal::new(store_get("thekdar.right").as_deref() != Some("0"));
@@ -180,6 +183,9 @@ fn App() -> impl IntoView {
                     <button class="icon-btn" title=move || if left_open.get() { "Collapse sidebar" } else { "Expand sidebar" }
                         on:click=move |_| left_open.update(|o| *o = !*o)>{panel_icon()}</button>
                 </div>
+                <button class="new-chat" title="Start a new Claude chat in tmux" on:click=move |_| show_new.set(true)>
+                    <span class="nc-plus">"+"</span><span class="nc-label">"New chat"</span>
+                </button>
                 <Show when=move || left_open.get()
                     fallback=move || view! {
                         <div class="rail">
@@ -242,6 +248,7 @@ fn App() -> impl IntoView {
                         </div>
                     }>
                     <thread::Thread orch=orch focus=focus />
+                    <runtime::Dock orch=orch tick=tick />
                     <composer::Composer orch=orch focus=focus />
                 </Show>
             </main>
@@ -276,6 +283,7 @@ fn App() -> impl IntoView {
                     }
                 }}
             </aside>
+            <runtime::NewChatDialog show=show_new on_created=Callback::new(move |id: String| pick(id)) />
         </div>
     }
 }

@@ -97,7 +97,8 @@ fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note
             queue.update(|v| v.retain(|q| q.id != next.id));
             note.set(Some((true, match next.target {
                 Target::Agent(..) => format!("Sent to {}.", next.target.label()),
-                Target::Main(_) => "Delivered to Claude's inbox.".to_string(),
+                Target::Main(_) if orch.get_untracked().is_some_and(|o| o.tmux.is_some()) => "Typed into Claude's tmux session.".to_string(),
+                Target::Main(_) => "Saved to Claude's inbox. Claude only sees it if it is watching the inbox.".to_string(),
             })));
         } else {
             queue.update(|v| {
@@ -320,7 +321,10 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                 <div class="target">
                     {move || match target.get() {
                         Some(Target::Agent(_, title)) => view! { <span>"To "<strong>{title}</strong></span> }.into_any(),
-                        Some(Target::Main(_)) => view! { <span>"To "<strong>"Claude"</strong>" · main thread"</span> }.into_any(),
+                        Some(Target::Main(_)) => {
+                            let live = orch.with(|o| o.as_ref().is_some_and(|o| o.tmux.is_some()));
+                            view! { <span>"To "<strong>"Claude"</strong>{if live { " · live in tmux" } else { " · inbox only" }}</span> }.into_any()
+                        }
                         None => view! { <span class="muted">"This agent has no linked OpenCode session, so it can't be messaged."</span> }.into_any(),
                     }}
                     {move || note.get().map(|(ok, m)| view! { <span class=if ok { "note ok" } else { "note err" }>{m}</span> })}

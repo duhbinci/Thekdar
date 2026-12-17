@@ -3,6 +3,7 @@
 mod artifacts;
 mod commands;
 mod inbox;
+mod runtime;
 mod opencode;
 mod transcript;
 
@@ -45,6 +46,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/agents/send", post(send))
         .route("/api/sessions/{id}/message", post(message))
         .route("/api/sessions/{id}/commands", get(commands_for))
+        .route("/api/sessions/{id}/open", post(open_session))
+        .route("/api/sessions/{id}/stop", post(stop_session))
+        .route("/api/sessions/{id}/keys", post(press_keys))
+        .route("/api/sessions/{id}/screen", get(screen))
+        .route("/api/chats", post(new_chat))
+        .route("/api/dirs", get(dirs))
+        .route("/api/models", get(models))
         .fallback_service(ServeDir::new(&dist).fallback(ServeFile::new(index)))
         .with_state(Shared::default());
 
@@ -55,7 +63,20 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn sessions() -> Json<Vec<SessionSummary>> {
-    Json(tokio::task::spawn_blocking(|| transcript::recent(40)).await.unwrap_or_default())
+    let mut list = tokio::task::spawn_blocking(|| transcript::recent(40)).await.unwrap_or_default();
+    let running = runtime::running_ids().await;
+    for s in &mut list {
+        s.running = running.contains(&s.id);
+    }
+    // A chat started from Thekdar has no transcript until its first message; list it anyway.
+    let pending: Vec<String> = running.iter().filter(|id| !list.iter().any(|s| &s.id == *id)).cloned().collect();
+    for id in &pending {
+        let cwd = runtime::pane_path(id).await;
+        let project = cwd.rsplit('/').next().unwrap_or("").to_string();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        list.insert(0, SessionSummary { id: id.to_string(), project, title: "New chat".into(), modified_ms: now, agent_calls: 0, running: true });
+    }
+    Json(list)
 }
 
 const BUILT_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
@@ -80,8 +101,24 @@ async fn built(cache: &Shared, id: &str) -> Result<Arc<Orchestrator>, StatusCode
 
 /// The session without file contents: those are large and only needed when a file is opened.
 async fn orchestrator(State(cache): State<Shared>, UrlPath(id): UrlPath<String>) -> Result<Json<Orchestrator>, StatusCode> {
-    let o = built(&cache, &id).await?;
-    let mut out = (*o).clone();
+    let tmux = runtime::alive(&id).await.then(|| runtime::name(&id));
+    let mut out = match built(&cache, &id).await {
+        Ok(o) => (*o).clone(),
+        // A chat started from Thekdar has no transcript until its first message is sent.
+        Err(StatusCode::NOT_FOUND) if tmux.is_some() => Orchestrator {
+            id: id.clone(),
+            cwd: Some(runtime::pane_path(&id).await),
+            title: "New chat".into(),
+            started_ms: None,
+            modified_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
+            events: Vec::new(),
+            artifacts: Vec::new(),
+            tmux: None,
+            agents: Vec::new(),
+        },
+        Err(e) => return Err(e),
+    };
+    out.tmux = tmux;
     for a in &mut out.artifacts {
         a.content.clear();
     }
@@ -198,7 +235,7 @@ async fn build(t: transcript::Transcript, cache: Shared) -> Orchestrator {
     let mut all = t.artifacts;
     all.extend(ctx.artifacts.lock().await.drain(..));
     let artifacts = artifacts::dedupe(all);
-    Orchestrator { id: t.id, cwd: t.cwd, title: t.title, started_ms: t.started_ms, modified_ms: t.modified_ms, events, artifacts, agents }
+    Orchestrator { id: t.id, cwd: t.cwd, title: t.title, started_ms: t.started_ms, modified_ms: t.modified_ms, events, artifacts, tmux: None, agents }
 }
 
 /// Link each seed to its OpenCode session, then look inside that session for agents it started.
@@ -318,6 +355,12 @@ async fn message(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Js
     if !same_origin(&headers) || text.is_empty() || text.len() > 20_000 {
         return StatusCode::FORBIDDEN;
     }
+    if runtime::alive(&id).await {
+        return match runtime::send_text(&id, text).await {
+            Ok(()) => StatusCode::ACCEPTED,
+            Err(_) => StatusCode::BAD_GATEWAY,
+        };
+    }
     if transcript::find(&id).is_none() {
         return StatusCode::NOT_FOUND;
     }
@@ -355,4 +398,98 @@ async fn commands_for(UrlPath(id): UrlPath<String>) -> Result<Json<Vec<thekdar_m
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(commands::list(cwd.as_deref())))
+}
+
+type Reply<T> = Result<Json<T>, (StatusCode, String)>;
+
+fn guard(headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+    if same_origin(headers) {
+        Ok(())
+    } else {
+        Err((StatusCode::FORBIDDEN, "Cross-origin request refused".into()))
+    }
+}
+
+fn bad(code: StatusCode, msg: impl Into<String>) -> (StatusCode, String) {
+    (code, msg.into())
+}
+
+/// Open an existing Claude session in tmux (`claude --resume`), so it keeps running after you disconnect.
+async fn open_session(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Json<thekdar_model::OpenRequest>) -> Reply<serde_json::Value> {
+    guard(&headers)?;
+    if !runtime::valid_id(&id) {
+        return Err(bad(StatusCode::BAD_REQUEST, "Bad session id"));
+    }
+    if runtime::alive(&id).await {
+        return Ok(Json(serde_json::json!({ "tmux": runtime::name(&id), "started": false })));
+    }
+    let path = transcript::find(&id).ok_or_else(|| bad(StatusCode::NOT_FOUND, "Unknown session"))?;
+    // Two Claude processes on one session would interleave their writes, so refuse when another
+    // terminal looks like it is using it (the transcript changed a moment ago).
+    let idle = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|e| e.as_secs())
+        .unwrap_or(u64::MAX);
+    if idle < 45 && !req.force {
+        return Err(bad(
+            StatusCode::CONFLICT,
+            format!("This session was active {idle}s ago, so it is probably open in another terminal. Opening it here as well can interleave the two."),
+        ));
+    }
+    let load_path = path.clone();
+    let cwd = tokio::task::spawn_blocking(move || transcript::load(&load_path).ok().and_then(|t| t.cwd))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| bad(StatusCode::INTERNAL_SERVER_ERROR, "Could not tell which folder this session ran in"))?;
+    let dir = runtime::resolve_dir(&cwd).map_err(|e| bad(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    runtime::resume(&id, &dir).await.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(serde_json::json!({ "tmux": runtime::name(&id), "started": true })))
+}
+
+async fn new_chat(headers: HeaderMap, Json(req): Json<thekdar_model::NewChat>) -> Reply<thekdar_model::NewChatReply> {
+    guard(&headers)?;
+    if req.prompt.as_ref().is_some_and(|p| p.len() > 20_000) {
+        return Err(bad(StatusCode::PAYLOAD_TOO_LARGE, "Prompt is too long"));
+    }
+    let id = runtime::create(&req.cwd, req.model.as_deref(), req.permission_mode.as_deref(), req.prompt.as_deref())
+        .await
+        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(thekdar_model::NewChatReply { id }))
+}
+
+async fn stop_session(headers: HeaderMap, UrlPath(id): UrlPath<String>) -> Result<StatusCode, (StatusCode, String)> {
+    guard(&headers)?;
+    if runtime::stop(&id).await {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(bad(StatusCode::NOT_FOUND, "That session is not running in tmux"))
+    }
+}
+
+async fn press_keys(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Json<thekdar_model::Keys>) -> Result<StatusCode, (StatusCode, String)> {
+    guard(&headers)?;
+    runtime::send_keys(&id, &req.keys).await.map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn screen(UrlPath(id): UrlPath<String>) -> Reply<thekdar_model::Screen> {
+    let text = runtime::screen(&id).await.ok_or_else(|| bad(StatusCode::NOT_FOUND, "That session is not running in tmux"))?;
+    Ok(Json(thekdar_model::Screen { text }))
+}
+
+#[derive(serde::Deserialize)]
+struct DirQuery {
+    path: Option<String>,
+}
+
+async fn dirs(axum::extract::Query(q): axum::extract::Query<DirQuery>) -> Reply<thekdar_model::DirListing> {
+    let raw = q.path.unwrap_or_else(|| "~".into());
+    runtime::list_dir(&raw).map(Json).map_err(|e| bad(StatusCode::BAD_REQUEST, e))
+}
+
+async fn models() -> Json<thekdar_model::ModelList> {
+    Json(runtime::models().await)
 }

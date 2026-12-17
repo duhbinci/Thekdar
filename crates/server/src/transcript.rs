@@ -374,6 +374,7 @@ pub fn recent(limit: usize) -> Vec<SessionSummary> {
                 title: t.title,
                 modified_ms: ms,
                 agent_calls: t.calls.len() as u32,
+                running: false,
             })
         })
         .collect()

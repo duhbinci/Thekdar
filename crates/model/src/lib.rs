@@ -15,6 +15,9 @@ pub struct Orchestrator {
     pub events: Vec<Event>,
     /// Files written during the session, by Claude or by its agents; newest version of each.
     pub artifacts: Vec<Artifact>,
+    /// Name of the tmux session running this Claude session, when Thekdar started one.
+    #[serde(default)]
+    pub tmux: Option<String>,
     pub agents: Vec<Agent>,
 }
 
@@ -93,6 +96,9 @@ pub struct SessionSummary {
     pub title: String,
     pub modified_ms: i64,
     pub agent_calls: u32,
+    /// True while a Thekdar-managed tmux session is running this Claude session.
+    #[serde(default)]
+    pub running: bool,
 }
 
 /// Body of `POST /api/agents/send`: a follow-up message for a worker session.
@@ -137,4 +143,55 @@ pub enum ArtifactKind {
     Svg,
     Code,
     Text,
+}
+
+/// Body of `POST /api/chats`: start a new Claude Code session in tmux.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewChat {
+    pub cwd: String,
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    pub prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewChatReply {
+    pub id: String,
+}
+
+/// Body of `POST /api/sessions/{id}/open`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenRequest {
+    /// Open even though the session looks active in another terminal.
+    pub force: bool,
+}
+
+/// Body of `POST /api/sessions/{id}/keys`: named keys for a prompt Claude is waiting on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Keys {
+    pub keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Screen {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DirListing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub dirs: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelList {
+    pub claude: Vec<ModelInfo>,
+    pub opencode: Vec<String>,
 }
