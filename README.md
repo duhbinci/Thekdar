@@ -36,6 +36,17 @@ No bridge is required for the first version. The server reads:
 Sessions are matched on title and start time, so two agents started with identical titles at nearly the same time
 can be mixed up.
 
+## Remote access
+
+The server binds to `127.0.0.1` on purpose and has no login of its own; SSH is the login. From another machine:
+
+```sh
+ssh -N -L 4747:127.0.0.1:4747 <host>      # then open http://localhost:4747
+```
+
+Or put `LocalForward 4747 127.0.0.1:4747` under the host in `~/.ssh/config` and run `ssh -N <host>`.
+Do not bind it to a LAN address or put it behind a proxy without adding authentication.
+
 ## Sending
 
 The composer sends a follow-up to the selected agent with `opencode run -s <session>`. The endpoint starts an
