@@ -1,0 +1,30 @@
+# LAN-only gate. Add one block per local app; every block imports `gate`.
+# Names resolve through the wildcard record *.{$LAN_DOMAIN} -> {$LAN_IP} (public DNS, private address).
+{
+	auto_https off
+	# The media-server Caddy already owns the admin endpoint on this host.
+	admin off
+	default_bind {$LAN_IP}
+}
+
+(gate) {
+	forward_auth 127.0.0.1:3100 {
+		uri /api/auth/caddy
+		copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+	}
+}
+
+http://auth.{$LAN_DOMAIN}:{$GATE_PORT} {
+	reverse_proxy 127.0.0.1:3100
+}
+
+# Thekdar. Host is passed through unchanged, which its same-origin check on POST /api/agents/send needs.
+http://thekdar.{$LAN_DOMAIN}:{$GATE_PORT} {
+	import gate
+	reverse_proxy 127.0.0.1:4747
+}
+
+# Anything else on this listener is refused rather than served unauthenticated.
+http://:{$GATE_PORT} {
+	respond "Unknown app" 404
+}

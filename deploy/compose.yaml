@@ -1,0 +1,51 @@
+# Thekdar local gate: tinyauth + a dedicated Caddy listener for LAN-only apps.
+#
+# Deliberately separate from media-server's Caddy (:80, Authentik, Cloudflare tunnel):
+# this listens on LAN_IP:4750 only, and the tunnel forwards nothing to that port.
+name: thekdar-gate
+
+services:
+  tinyauth:
+    image: ghcr.io/tinyauthapp/tinyauth:v5
+    restart: unless-stopped
+    environment:
+      # The login cookie is set on the parent domain of this URL (.lan.<domain>), so every
+      # *.lan.<domain> app behind the gate shares one sign-in.
+      TINYAUTH_APPURL: http://auth.${LAN_DOMAIN:-lan.kshitizwagle.com.np}:${GATE_PORT:-4750}
+      # username:bcrypt-hash. Comes from the keyring via up.sh; never written to a file.
+      TINYAUTH_AUTH_USERS: ${TINYAUTH_AUTH_USERS:?Run ./up.sh so the user hash is read from the keyring}
+      # Caddy runs on the host network, so it reaches tinyauth from the Docker gateway.
+      TINYAUTH_AUTH_TRUSTEDPROXIES: 127.0.0.1,172.16.0.0/12
+    ports:
+      # Loopback only (3000 is taken by Immich Public Proxy on this host).
+      - "127.0.0.1:3100:3000"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: docker.io/library/caddy:2.11.9
+    restart: unless-stopped
+    # Host network so it can proxy to 127.0.0.1 apps (Thekdar) and see real client IPs.
+    network_mode: host
+    environment:
+      LAN_IP: ${LAN_IP:-192.168.1.100}
+      LAN_DOMAIN: ${LAN_DOMAIN:-lan.kshitizwagle.com.np}
+      GATE_PORT: ${GATE_PORT:-4750}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - tinyauth
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  caddy-data:
+  caddy-config:
