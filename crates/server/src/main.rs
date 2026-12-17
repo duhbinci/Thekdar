@@ -1,5 +1,6 @@
 //! Thekdar server: JSON API over Claude transcripts + OpenCode sessions, plus the static web UI.
 
+mod commands;
 mod inbox;
 mod opencode;
 mod transcript;
@@ -39,6 +40,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/orchestrator/{id}", get(orchestrator))
         .route("/api/agents/send", post(send))
         .route("/api/sessions/{id}/message", post(message))
+        .route("/api/sessions/{id}/commands", get(commands_for))
         .fallback_service(ServeDir::new(&dist).fallback(ServeFile::new(index)))
         .with_state(Shared::default());
 
@@ -299,4 +301,12 @@ async fn send(headers: HeaderMap, Json(req): Json<SendRequest>) -> StatusCode {
         Ok(_) => StatusCode::ACCEPTED,
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
+}
+
+async fn commands_for(UrlPath(id): UrlPath<String>) -> Result<Json<Vec<thekdar_model::CommandInfo>>, StatusCode> {
+    let path = transcript::find(&id).ok_or(StatusCode::NOT_FOUND)?;
+    let cwd = tokio::task::spawn_blocking(move || transcript::load(&path).ok().and_then(|t| t.cwd))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(commands::list(cwd.as_deref())))
 }

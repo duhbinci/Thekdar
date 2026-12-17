@@ -105,3 +105,12 @@ pub struct SendRequest {
 pub struct SendMessage {
     pub text: String,
 }
+
+/// A slash command offered in the composer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    pub name: String,
+    pub description: String,
+    /// False for Claude Code built-ins that only work when typed in its terminal.
+    pub runnable: bool,
+}
