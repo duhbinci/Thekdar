@@ -3,7 +3,7 @@
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use thekdar_model::{CommandInfo, Orchestrator, SendMessage, SendRequest, Status};
+use thekdar_model::{CommandInfo, ModelList, Orchestrator, SendMessage, SendRequest, Status, SwitchModel};
 
 use crate::{api, md};
 
@@ -27,6 +27,9 @@ struct Queued {
     id: u32,
     target: Target,
     text: String,
+    model: Option<String>,
+    /// Send without waiting for the agent to be idle (and interrupt Claude first).
+    now: bool,
     state: State,
 }
 
@@ -49,7 +52,7 @@ fn agent_running(orch: RwSignal<Option<Orchestrator>>, session: &str) -> bool {
 
 /// Deliver queued messages one at a time, oldest first. A message for an agent waits until that
 /// agent is idle, because two `opencode run` calls on one session would overlap.
-fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note: RwSignal<Option<(bool, String)>>) {
+fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note: RwSignal<Option<(bool, String)>>, tick: RwSignal<u32>) {
     let items = queue.get_untracked();
     if items.iter().any(|q| q.state == State::Sending) {
         return;
@@ -57,7 +60,7 @@ fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note
     let Some(next) = items.into_iter().find(|q| {
         q.state == State::Pending
             && match &q.target {
-                Target::Agent(session, _) => !agent_running(orch, session),
+                Target::Agent(session, _) => q.now || !agent_running(orch, session),
                 Target::Main(_) => true,
             }
     }) else {
@@ -76,14 +79,29 @@ fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note
                     &SendRequest {
                         opencode_session: session.clone(),
                         text: next.text.clone(),
+                        model: next.model.clone(),
                     },
                 )
                 .await
             }
-            Target::Main(id) => api::post_json(&format!("/api/sessions/{id}/message"), &SendMessage { text: next.text.clone() }).await,
+            Target::Main(id) => {
+                api::post_json(
+                    &format!("/api/sessions/{id}/message"),
+                    &SendMessage {
+                        text: next.text.clone(),
+                        interrupt: next.now,
+                    },
+                )
+                .await
+            }
         };
         if status == 202 {
             queue.update(|v| v.retain(|q| q.id != next.id));
+            // Fetch the thread now and again shortly after, instead of waiting for the next poll.
+            tick.update(|t| *t = t.wrapping_add(1));
+            for ms in [500, 1500] {
+                gloo_timers::callback::Timeout::new(ms, move || tick.update(|t| *t = t.wrapping_add(1))).forget();
+            }
             note.set(Some((
                 true,
                 match next.target {
@@ -101,12 +119,12 @@ fn pump(queue: RwSignal<Vec<Queued>>, orch: RwSignal<Option<Orchestrator>>, note
                 }
             });
         }
-        pump(queue, orch, note);
+        pump(queue, orch, note, tick);
     });
 }
 
 #[component]
-pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String>>) -> impl IntoView {
+pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String>>, tick: RwSignal<u32>) -> impl IntoView {
     let text = RwSignal::new(String::new());
     let note = RwSignal::new(None::<(bool, String)>);
     let queue = RwSignal::new(Vec::<Queued>::new());
@@ -115,6 +133,35 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
     let commands = RwSignal::new(Vec::<CommandInfo>::new());
     let sel = RwSignal::new(0usize);
     let dismissed = RwSignal::new(false);
+    let models = RwSignal::new(None::<ModelList>);
+    let agent_model = RwSignal::new(String::new());
+    let live = move || orch.with(|o| o.as_ref().is_some_and(|o| o.tmux.is_some()));
+    Effect::new(move |_| {
+        if orch.with(|o| o.is_some()) && models.get_untracked().is_none() {
+            spawn_local(async move {
+                models.set(api::get_json::<ModelList>("/api/models").await);
+            });
+        }
+    });
+    // Switch the running session's model or effort by typing Claude's own slash command into it.
+    let switch = move |model: Option<String>, effort: Option<String>| {
+        let Some(id) = orch.with_untracked(|o| o.as_ref().map(|o| o.id.clone())) else {
+            return;
+        };
+        spawn_local(async move {
+            let (code, body) = api::post_text(&format!("/api/sessions/{id}/model"), &SwitchModel { model, effort }).await;
+            if code != 204 && code != 200 {
+                note.set(Some((
+                    false,
+                    if body.is_empty() {
+                        format!("Could not switch (HTTP {code})")
+                    } else {
+                        body
+                    },
+                )));
+            }
+        });
+    };
 
     // Slash commands for this session's project, fetched when the session changes.
     Effect::new(move |prev: Option<Option<String>>| -> Option<String> {
@@ -152,7 +199,39 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
     let menu_rows = move || matches.get().into_iter().enumerate().collect::<Vec<_>>();
 
     // Main thread (Claude) unless an agent is focused; an agent needs a linked OpenCode session.
-    let target = Memo::new(move |_| match focus.get() {
+    // `pick` is the footer's own choice and wins over the focused thread: "" is Claude, otherwise an agent key.
+    let pick = RwSignal::new(None::<String>);
+    Effect::new(move |prev: Option<Option<String>>| -> Option<String> {
+        let id = orch.with(|o| o.as_ref().map(|o| o.id.clone()));
+        if prev.as_ref().is_some_and(|p| p != &id) {
+            pick.set(None);
+        }
+        id
+    });
+    // Following the focused thread again whenever the user opens another one.
+    Effect::new(move |_| {
+        focus.track();
+        pick.set(None);
+    });
+    let chosen = move || match pick.get() {
+        Some(k) if k.is_empty() => None,
+        Some(k) => Some(k),
+        None => focus.get(),
+    };
+    let reachable = move || {
+        orch.with(|o| {
+            o.as_ref()
+                .map(|o| {
+                    o.agents
+                        .iter()
+                        .filter(|a| a.opencode_session.is_some())
+                        .map(|a| (a.key.clone(), a.title.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    let target = Memo::new(move |_| match chosen() {
         None => orch.get().map(|o| Target::Main(o.id)),
         Some(key) => orch
             .get()?
@@ -165,10 +244,10 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
     // An agent finishing its turn is what lets its queued messages go out.
     Effect::new(move |_| {
         orch.track();
-        pump(queue, orch, note);
+        pump(queue, orch, note, tick);
     });
 
-    let send = move || {
+    let send = move |now: bool| {
         let body = text.get_untracked();
         let Some(target) = target.get_untracked() else { return };
         if body.trim().is_empty() {
@@ -180,10 +259,10 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
             .strip_prefix('/')
             .map(|r| r.split_whitespace().next().unwrap_or(""))
         {
-            if commands.get_untracked().iter().any(|c| c.name == word && !c.runnable) {
+            if !live() && commands.get_untracked().iter().any(|c| c.name == word && !c.runnable) {
                 note.set(Some((
                     false,
-                    format!("/{word} only works in the Claude Code terminal. Claude can't run it."),
+                    format!("/{word} is run by the Claude Code terminal. Press Open in tmux first, then it can be typed into the session."),
                 )));
                 return;
             }
@@ -193,14 +272,18 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
         queue.update(|v| {
             v.push(Queued {
                 id,
+                model: matches!(target, Target::Agent(..))
+                    .then(|| agent_model.get_untracked())
+                    .filter(|m| !m.is_empty()),
                 target,
                 text: body,
+                now,
                 state: State::Pending,
             })
         });
         text.set(String::new());
         note.set(None);
-        pump(queue, orch, note);
+        pump(queue, orch, note, tick);
     };
 
     // A live preview appears by itself once the draft uses markdown; plain text needs none.
@@ -230,7 +313,7 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                         children=move |(i, c)| {
                             let name = c.name.clone();
                             view! {
-                                <button class="cmd" class:active=move || sel.get() == i class:dead=!c.runnable type="button"
+                                <button class="cmd" class:active=move || sel.get() == i class:dead=move || !c.runnable && !live() type="button"
                                     on:mousedown=move |ev| {
                                         ev.prevent_default();
                                         text.set(format!("/{name} "));
@@ -268,7 +351,7 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                                     <Show when=move || failed>
                                         <button class="q-btn" on:click=move |_| {
                                             queue.update(|v| if let Some(x) = v.iter_mut().find(|x| x.id == qid) { x.state = State::Pending; });
-                                            pump(queue, orch, note);
+                                            pump(queue, orch, note, tick);
                                         }>"Retry"</button>
                                     </Show>
                                     <Show when=move || !matches!(queue.get().iter().find(|x| x.id == qid).map(|x| x.state.clone()), Some(State::Sending))>
@@ -313,14 +396,17 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                         // Ignore Enter while an IME is composing (it confirms the candidate).
                         if ev.key() == "Enter" && !ev.shift_key() && !ev.is_composing() {
                             ev.prevent_default();
-                            send();
+                            send(ev.ctrl_key() || ev.meta_key());
                         }
                     }></textarea>
                 <div class="composer-row">
                     <span class="composer-spacer"></span>
+                    <button class="send-now" type="button" title="Send immediately: interrupts Claude, or skips the wait for an agent (Ctrl+Enter)"
+                        disabled=move || target.get().is_none() || text.get().trim().is_empty()
+                        on:click=move |_| send(true)>"Send now"</button>
                     <button class="send round" title="Send (Enter)" aria-label="Send"
                         disabled=move || target.get().is_none() || text.get().trim().is_empty()
-                        on:click=move |_| send()>
+                        on:click=move |_| send(false)>
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"
                             stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path></svg>
                     </button>
@@ -328,6 +414,24 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
             </div>
             <div class="composer-foot">
                 <div class="target">
+                    <Show when=move || !reachable().is_empty()>
+                        <select class="under-sel" title="Who to message"
+                            on:change=move |ev| pick.set(Some(event_target_value(&ev)))
+                            prop:value=move || chosen().unwrap_or_default()>
+                            <option value="">"Claude"</option>
+                            {move || reachable().into_iter().map(|(k, t)| view! { <option value=k>"OpenCode · "{t}</option> }).collect_view()}
+                        </select>
+                    </Show>
+                    <Show when=move || matches!(target.get(), Some(Target::Agent(..)))>
+                        <select class="under-sel" title="Run this follow-up with another OpenCode model"
+                            on:change=move |ev| agent_model.set(event_target_value(&ev))
+                            prop:value=move || agent_model.get()>
+                            <option value="">"Agent's model"</option>
+                            {move || models.get().map(|m| m.opencode.into_iter().map(|id| view! {
+                                <option value=id.clone()>{id.clone()}</option>
+                            }).collect_view())}
+                        </select>
+                    </Show>
                     {move || match target.get() {
                         Some(Target::Agent(_, title)) => view! { <span>"To "<strong>{title}</strong></span> }.into_any(),
                         Some(Target::Main(_)) => {
@@ -338,7 +442,32 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                     }}
                     {move || note.get().map(|(ok, m)| view! { <span class=if ok { "note ok" } else { "note err" }>{m}</span> })}
                 </div>
-                <span class="hint">"Enter to send · Shift+Enter for a new line · / for commands"</span>
+                <Show when=live fallback=move || view! { <span class="hint">"Enter to send · Shift+Enter for a new line · / for commands"</span> }>
+                    <div class="under">
+                        <select class="under-sel" title="Switch this session's model"
+                            on:change=move |ev| {
+                                let v = event_target_value(&ev);
+                                if !v.is_empty() { switch(Some(v), None); }
+                            }>
+                            <option value="" selected=true>"Model"</option>
+                            {move || models.get().map(|m| m.claude.into_iter().map(|c| view! {
+                                <option value=c.id.clone()>{c.label}</option>
+                            }).collect_view())}
+                        </select>
+                        <select class="under-sel" title="Switch this session's effort"
+                            on:change=move |ev| {
+                                let v = event_target_value(&ev);
+                                if !v.is_empty() { switch(None, Some(v)); }
+                            }>
+                            <option value="" selected=true>"Effort"</option>
+                            <option value="low">"Low"</option>
+                            <option value="medium">"Medium"</option>
+                            <option value="high">"High"</option>
+                            <option value="xhigh">"Extra high"</option>
+                            <option value="max">"Max"</option>
+                        </select>
+                    </div>
+                </Show>
             </div>
         </div>
     }

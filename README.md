@@ -16,6 +16,18 @@ OpenCode agents (DeepSeek, SubQ, …): what Claude told them, what they did, and
 Install the hooks once with `pre-commit install` (https://pre-commit.com). They check file hygiene, scan for secrets with
 gitleaks, and run `cargo fmt --check` and `cargo clippy -D warnings` when Rust files change.
 
+## Requirements
+
+- **tmux** (required). Thekdar opens, resumes, types into and stops Claude sessions inside tmux, so they outlive the
+  browser and SSH. Without it you can still read transcripts, but nothing can be started or messaged.
+- **At least one agent CLI** on the server's `PATH`:
+  - [`claude`](https://claude.com/claude-code) (Claude Code), for sessions, new chats, and the model and effort pickers;
+  - [`opencode`](https://opencode.ai), for the agents Claude starts, their conversations, and messaging them.
+
+  Either alone works; with both you get the full thread and agent graph. Support for `agy` and `codex` is planned.
+- **Rust** with the `wasm32-unknown-unknown` target and [`trunk`](https://trunkrs.dev), to build (see Run).
+- Optional: `adb` for the phone panel, and `systemd-run --user` so tmux survives restarting Thekdar.
+
 ## Run
 
 ```sh
@@ -63,9 +75,12 @@ agent finishes its turn, because two `opencode run` calls on one session would o
 - **To Claude (main thread):** appended to `~/.local/share/thekdar/inbox/<session-id>.jsonl` (owner-only
   permissions). Claude Code only sees it if something tails that file, for example a `Monitor` running
   `tail -n0 -F <file> | jq -r --unbuffered '.text'` inside that session.
-- **Slash commands:** typing `/` lists your skills (`~/.claude/skills`, the project's `.claude/skills`) and a few
-  bundled ones. Terminal-only built-ins (`/rename`, `/compact`, `/clear`, `/model`, …) are listed but struck through;
-  Claude cannot run them, so the composer refuses to send them. The bundled list is hardcoded and can drift.
+- **Slash commands:** typing `/` lists your skills (`~/.claude/skills`, the project's `.claude/skills`), a few bundled
+  ones, and the terminal built-ins (`/reload-skills`, `/reload-plugins`, `/compact`, `/clear`, `/model`, `/effort`,
+  `/status`, …). Built-ins are typed into the session's tmux pane, so they work once the session is **open in tmux**.
+  Without tmux they are struck through and refused, because Claude cannot run them from the inbox. Commands that open
+  a menu (`/model`, `/config`, `/resume`) are answered with the Terminal view's keys. The bundled list is hardcoded
+  and can drift.
 
 ## Claude in tmux
 

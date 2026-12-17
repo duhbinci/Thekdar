@@ -1,5 +1,5 @@
 //! Slash commands for the composer: skills found on disk, a few bundled ones, and the
-//! terminal-only built-ins (listed so the UI can say why they cannot be sent).
+//! built-ins that only the Claude Code terminal runs (usable once the session is open in tmux).
 
 use std::path::Path;
 
@@ -16,7 +16,8 @@ const BUNDLED: &[(&str, &str)] = &[
     ("update-config", "Change Claude Code settings, hooks and permissions"),
 ];
 
-/// Commands handled by the Claude Code terminal itself; Claude cannot run them.
+/// Commands handled by the Claude Code terminal itself. Claude cannot run them from the inbox, but they work
+/// when typed into the session's tmux pane.
 const BUILTIN: &[(&str, &str)] = &[
     ("rename", "Rename the session"),
     ("reload-skills", "Reload skills from disk"),
@@ -27,6 +28,16 @@ const BUILTIN: &[(&str, &str)] = &[
     ("context", "Show context usage"),
     ("cost", "Show usage and cost"),
     ("help", "Show help"),
+    ("reload-plugins", "Reload plugins"),
+    ("effort", "Set the reasoning effort"),
+    ("status", "Show version, model and account status"),
+    ("config", "Open settings"),
+    ("permissions", "View or change permission rules"),
+    ("mcp", "Manage MCP servers"),
+    ("agents", "Manage subagents"),
+    ("memory", "Edit memory files"),
+    ("doctor", "Check the installation"),
+    ("export", "Export the conversation"),
 ];
 
 fn description_of(skill_md: &Path) -> String {

@@ -107,37 +107,10 @@ pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Strin
         (key, len)
     });
 
-    let copied = RwSignal::new(false);
     let retry_note = RwSignal::new(None::<String>);
-    let copy_id = move |_| {
-        if let Some(o) = orch.get_untracked() {
-            if let Some(w) = web_sys::window() {
-                let _ = w.navigator().clipboard().write_text(&o.id);
-                copied.set(true);
-                Timeout::new(1_500, move || copied.set(false)).forget();
-            }
-        }
-    };
-
     view! {
-        <div class="session-bar">
-            {move || orch.get().map(|o| {
-                let active = time::is_recent(o.modified_ms, time::ACTIVE_MS);
-                let short: String = o.id.chars().take(8).collect();
-                view! {
-                    <span class="bar-label">"Session"</span>
-                    <button class="sid" title="Copy the full session id" on:click=copy_id>
-                        <span class="mono">{short}</span>
-                        <span class="sid-copy">{move || if copied.get() { "Copied" } else { "Copy ID" }}</span>
-                    </button>
-                    <span class="bar-spacer"></span>
-                    <span class=if active { "state active" } else { "state idle" }>
-                        <span class="state-dot"></span>
-                        {if active { "Active".to_string() } else { format!("Idle · {}", time::ago(o.modified_ms)) }}
-                    </span>
-                }
-            })}
-        </div>
+        // The main thread's title is in the top bar, so this header is only for a focused agent.
+        <Show when=move || focus.get().is_some()>
         <header class="thread-head">
             {move || model.get().map(|m| view! {
                 <div class="head-main">
@@ -151,7 +124,7 @@ pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Strin
                             <button class="retry" on:click=move |_| {
                                 let (session, text) = (session.clone(), text.clone());
                                 spawn_local(async move {
-                                    let code = api::post_json("/api/agents/send", &SendRequest { opencode_session: session, text }).await;
+                                    let code = api::post_json("/api/agents/send", &SendRequest { opencode_session: session, text, model: None }).await;
                                     retry_note.set(Some(if code == 202 { "Retry sent".to_string() } else { format!("Retry failed (HTTP {code})") }));
                                 });
                             }>"Retry"</button>
@@ -167,6 +140,7 @@ pub fn Thread(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Strin
                 </div>
             })}
         </header>
+        </Show>
         <div class="thread" node_ref=scroller on:scroll=move |_| {
             if let Some(el) = scroller.get_untracked() {
                 pinned.set(el.scroll_height() - el.scroll_top() - el.client_height() < 80);

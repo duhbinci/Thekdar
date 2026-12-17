@@ -16,6 +16,8 @@ use gloo_timers::callback::Interval;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use thekdar_model::{Orchestrator, SessionSummary};
+use wasm_bindgen::prelude::Closure;
+use wasm_bindgen::JsCast;
 
 fn main() {
     console_error_panic_hook::set_once();
@@ -49,7 +51,8 @@ enum Row {
 }
 
 fn is_live(s: &SessionSummary) -> bool {
-    time::is_recent(s.modified_ms, time::ACTIVE_MS)
+    // A session open in tmux stays live while it waits for input, attached or not.
+    s.running || time::is_recent(s.modified_ms, time::ACTIVE_MS)
 }
 
 fn session_button(s: SessionSummary, selected: RwSignal<Option<String>>, pick: impl Fn(String) + Copy + 'static) -> impl IntoView {
@@ -133,8 +136,31 @@ fn App() -> impl IntoView {
         });
     });
 
+    // Browser Back/Forward changes the hash; follow it so the screen matches the address.
+    {
+        let on_hash = Closure::<dyn FnMut()>::new(move || {
+            let id = web_sys::window()
+                .and_then(|w| w.location().hash().ok())
+                .map(|h| h.trim_start_matches('#').to_string())
+                .filter(|h| !h.is_empty());
+            show_new.set(false);
+            show_settings.set(false);
+            if selected.get_untracked() != id {
+                orch.set(None);
+                focus.set(None);
+                selected.set(id);
+                tick.update(|t| *t = t.wrapping_add(1));
+            }
+        });
+        if let Some(w) = web_sys::window() {
+            let _ = w.add_event_listener_with_callback("hashchange", on_hash.as_ref().unchecked_ref());
+        }
+        on_hash.forget();
+    }
+
     let pick = move |id: String| {
         show_settings.set(false);
+        show_new.set(false);
         if selected.get_untracked().as_deref() != Some(id.as_str()) {
             orch.set(None);
             focus.set(None);
@@ -195,7 +221,10 @@ fn App() -> impl IntoView {
                     <button class="icon-btn" title=move || if left_open.get() { "Collapse sidebar" } else { "Expand sidebar" }
                         on:click=move |_| left_open.update(|o| *o = !*o)>{panel_icon()}</button>
                 </div>
-                <button class="new-chat" title="Start a new Claude chat in tmux" on:click=move |_| show_new.set(true)>
+                <button class="new-chat" title="Start a new Claude chat in tmux" on:click=move |_| {
+                    show_settings.set(false);
+                    show_new.set(true);
+                }>
                     <span class="nc-plus">"+"</span><span class="nc-label">"New chat"</span>
                 </button>
                 <Show when=move || left_open.get()
@@ -224,7 +253,7 @@ fn App() -> impl IntoView {
                         <For each=active_rows key=|s| (s.id.clone(), s.modified_ms, s.agent_calls)
                             children=move |s| session_button(s, selected, pick) />
                         <Show when=move || active_rows().is_empty()>
-                            <div class="muted pad-sm">"No active sessions. A session is active while its transcript changes."</div>
+                            <div class="muted pad-sm">"No active sessions. A session is active while it is open in tmux or its transcript changes."</div>
                         </Show>
                     </div>
 
@@ -250,7 +279,10 @@ fn App() -> impl IntoView {
                     </Show>
                 </Show>
                 <button class="settings-link" class:on=move || show_settings.get() title="Settings and usage"
-                    on:click=move |_| show_settings.update(|s| *s = !*s)>
+                    on:click=move |_| {
+                        show_new.set(false);
+                        show_settings.update(|s| *s = !*s);
+                    }>
                     <span>"⚙"</span><span class="sl-label">"Settings & usage"</span>
                 </button>
             </aside>
@@ -268,9 +300,9 @@ fn App() -> impl IntoView {
                             </div>
                         </Show>
                     }>
-                    <thread::Thread orch=orch focus=focus />
                     <runtime::Dock orch=orch tick=tick />
-                    <composer::Composer orch=orch focus=focus />
+                    <thread::Thread orch=orch focus=focus />
+                    <composer::Composer orch=orch focus=focus tick=tick />
                 </Show>
                 <runtime::NewChatDialog show=show_new on_created=Callback::new(move |id: String| pick(id)) />
             </main>

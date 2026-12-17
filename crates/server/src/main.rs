@@ -467,14 +467,27 @@ fn same_origin(headers: &HeaderMap) -> bool {
 }
 
 /// Message for the Claude orchestrator: appended to the session's inbox file.
-async fn message(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Json<SendMessage>) -> StatusCode {
+async fn message(
+    State(cache): State<Shared>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    Json(req): Json<SendMessage>,
+) -> StatusCode {
     let text = req.text.trim();
     if !same_origin(&headers) || text.is_empty() || text.len() > 20_000 {
         return StatusCode::FORBIDDEN;
     }
     if runtime::alive(&id).await {
+        if req.interrupt {
+            let _ = runtime::send_keys(&id, &["Escape".to_string()]).await;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        }
         return match runtime::send_text(&id, text).await {
-            Ok(()) => StatusCode::ACCEPTED,
+            Ok(()) => {
+                // Drop the cached thread so the next poll shows the message at once.
+                cache.lock().await.built.remove(&id);
+                StatusCode::ACCEPTED
+            }
             Err(_) => StatusCode::BAD_GATEWAY,
         };
     }
@@ -492,7 +505,7 @@ async fn message(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Js
 }
 
 /// Follow-up to a worker: `opencode run -s <session> <text>`, detached so the UI returns at once.
-async fn send(headers: HeaderMap, Json(req): Json<SendRequest>) -> StatusCode {
+async fn send(State(cache): State<Shared>, headers: HeaderMap, Json(req): Json<SendRequest>) -> StatusCode {
     let text = req.text.trim();
     if !same_origin(&headers) || text.is_empty() || text.len() > 20_000 {
         return StatusCode::FORBIDDEN;
@@ -500,14 +513,26 @@ async fn send(headers: HeaderMap, Json(req): Json<SendRequest>) -> StatusCode {
     if !req.opencode_session.starts_with("ses_") || !req.opencode_session.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return StatusCode::BAD_REQUEST;
     }
-    match tokio::process::Command::new("opencode")
-        .args(["run", "-s", &req.opencode_session, "--", text])
+    let model = req.model.as_deref().filter(|m| !m.is_empty());
+    if model.is_some_and(|m| !runtime::valid_model(m)) {
+        return StatusCode::BAD_REQUEST;
+    }
+    let mut cmd = tokio::process::Command::new("opencode");
+    cmd.args(["run", "-s", &req.opencode_session]);
+    if let Some(m) = model {
+        cmd.args(["-m", m]);
+    }
+    match cmd
+        .args(["--", text])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
     {
-        Ok(_) => StatusCode::ACCEPTED,
+        Ok(_) => {
+            cache.lock().await.built.clear();
+            StatusCode::ACCEPTED
+        }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

@@ -108,8 +108,8 @@ pub fn claude_models() -> Vec<ModelInfo> {
     .collect()
 }
 
-pub async fn models() -> ModelList {
-    let opencode = match Command::new("opencode").arg("models").output().await {
+async fn opencode_models() -> Vec<String> {
+    match Command::new("opencode").arg("models").output().await {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .lines()
             .map(str::trim)
@@ -117,10 +117,13 @@ pub async fn models() -> ModelList {
             .map(str::to_string)
             .collect(),
         _ => Vec::new(),
-    };
+    }
+}
+
+pub async fn models() -> ModelList {
     ModelList {
         claude: claude_models(),
-        opencode,
+        opencode: opencode_models().await,
     }
 }
 
@@ -155,7 +158,7 @@ async fn login_path() -> Option<String> {
 }
 
 /// Start `claude <args>` detached in a new tmux session called `thekdar-<id>`.
-async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), String> {
+async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> Result<(), String> {
     if alive(id).await {
         return Ok(());
     }
@@ -176,7 +179,7 @@ async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), Strin
         "-e",
         "LANG=C.UTF-8",
         "--",
-        "claude",
+        program,
     ]
     .iter()
     .map(|s| s.to_string())
@@ -184,7 +187,7 @@ async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), Strin
     tmux_args.extend(claude_args.iter().cloned());
     if let Some(path) = login_path().await {
         // tmux hands the pane the client's own PATH and ignores `-e PATH=`, so set it with env(1) right before claude.
-        let at = tmux_args.iter().position(|a| a == "claude").unwrap_or(tmux_args.len());
+        let at = tmux_args.iter().rposition(|a| a == program).unwrap_or(tmux_args.len());
         tmux_args.splice(at..at, ["/usr/bin/env".to_string(), format!("PATH={path}")]);
     }
 
@@ -219,7 +222,7 @@ async fn start(id: &str, cwd: &Path, claude_args: &[String]) -> Result<(), Strin
 }
 
 pub async fn resume(id: &str, cwd: &Path) -> Result<(), String> {
-    start(id, cwd, &["--resume".to_string(), id.to_string()]).await
+    start(id, cwd, "claude", &["--resume".to_string(), id.to_string()]).await
 }
 
 pub async fn create(
@@ -234,6 +237,22 @@ pub async fn create(
         .map_err(|e| e.to_string())?
         .trim()
         .to_string();
+    // An OpenCode model (`provider/model`) starts OpenCode's own terminal UI instead of Claude Code.
+    if let Some(m) = model.filter(|m| m.contains('/')) {
+        if !opencode_models().await.iter().any(|x| x == m) {
+            return Err("That model is not one OpenCode lists".into());
+        }
+        let mut args = vec!["mini".to_string(), "-m".to_string(), m.to_string()];
+        if mode == Some("auto") {
+            args.push("--auto".into());
+        }
+        if let Some(p) = prompt.map(str::trim).filter(|p| !p.is_empty()) {
+            args.push("--prompt".into());
+            args.push(p.into());
+        }
+        start(&id, &dir, "opencode", &args).await?;
+        return Ok(id);
+    }
     let mut args = vec!["--session-id".to_string(), id.clone()];
     if let Some(m) = model.filter(|m| !m.is_empty()) {
         if !valid_model(m) {
@@ -261,7 +280,7 @@ pub async fn create(
         args.push("--".into());
         args.push(p.into());
     }
-    start(&id, &dir, &args).await?;
+    start(&id, &dir, "claude", &args).await?;
     Ok(id)
 }
 

@@ -106,12 +106,18 @@ pub struct SessionSummary {
 pub struct SendRequest {
     pub opencode_session: String,
     pub text: String,
+    /// Run this follow-up with a different OpenCode model (`provider/model`).
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Body of `POST /api/sessions/{id}/message`: a message for the Claude orchestrator's main thread.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SendMessage {
     pub text: String,
+    /// Interrupt whatever Claude is doing first (Esc), then send.
+    #[serde(default)]
+    pub interrupt: bool,
 }
 
 /// A slash command offered in the composer.

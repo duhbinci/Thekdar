@@ -92,10 +92,10 @@ pub fn Page(show: RwSignal<bool>) -> impl IntoView {
                     </div>
                 </div>
                 <Show when=move || loading.get() && usage.get().is_none()><p class="muted">"Reading usage…"</p></Show>
-                {move || usage.get().map(|u| u.providers.into_iter().map(|p| view! { <Provider p=p /> }).collect_view())}
+                <div class="grid">{move || usage.get().map(|u| u.providers.into_iter().map(|p| view! { <Provider p=p /> }).collect_view())}</div>
 
                 <h2>"Models"</h2>
-                {move || models.get().map(|m| view! {
+                <div class="grid">{move || models.get().map(|m| view! {
                     <section class="card">
                         <header class="card-head"><h3>"Claude Code"</h3><span class="pill ok">{m.claude.len()}" models"</span></header>
                         <div class="tags">{m.claude.into_iter().map(|c| view! { <span class="tag" title=c.id.clone()>{c.label}</span> }).collect_view()}</div>
@@ -104,7 +104,7 @@ pub fn Page(show: RwSignal<bool>) -> impl IntoView {
                         <header class="card-head"><h3>"OpenCode"</h3><span class="pill ok">{m.opencode.len()}" models"</span></header>
                         <div class="tags">{m.opencode.into_iter().map(|id| view! { <span class="tag mono">{id}</span> }).collect_view()}</div>
                     </section>
-                })}
+                })}</div>
             </div>
         </div>
     }
