@@ -1,5 +1,6 @@
 //! Thekdar server: JSON API over Claude transcripts + OpenCode sessions, plus the static web UI.
 
+mod inbox;
 mod opencode;
 mod transcript;
 
@@ -13,7 +14,7 @@ use axum::http::StatusCode;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use thekdar_model::{Agent, Event, Kind, Orchestrator, SendRequest, SessionSummary, Status, Tokens, Who};
+use thekdar_model::{Agent, Event, Kind, Orchestrator, SendMessage, SendRequest, SessionSummary, Status, Tokens, Who};
 use tokio::sync::Mutex;
 use tower_http::services::{ServeDir, ServeFile};
 use transcript::{Call, CallKind};
@@ -37,6 +38,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/sessions", get(sessions))
         .route("/api/orchestrator/{id}", get(orchestrator))
         .route("/api/agents/send", post(send))
+        .route("/api/sessions/{id}/message", post(message))
         .fallback_service(ServeDir::new(&dist).fallback(ServeFile::new(index)))
         .with_state(Shared::default());
 
@@ -143,10 +145,15 @@ async fn build(t: transcript::Transcript, cache: Shared) -> Orchestrator {
         (Some(cwd), false) => opencode::list(Path::new(cwd)).await,
         _ => Vec::new(),
     };
+    let mut events = t.events;
+    for (at, text) in inbox::read(&t.id) {
+        let pos = events.iter().position(|e| e.at_ms.is_some_and(|x| x > at)).unwrap_or(events.len());
+        events.insert(pos, Event { at_ms: Some(at), who: Who::User, kind: Kind::Instruction, title: "You (Thekdar)".into(), body: text });
+    }
     let ctx = Ctx { cache, sessions, claimed: Mutex::new(HashSet::new()) };
     let mut agents = Vec::new();
     expand(&ctx, seeds, None, 0, &mut agents).await;
-    Orchestrator { id: t.id, cwd: t.cwd, title: t.title, started_ms: t.started_ms, events: t.events, agents }
+    Orchestrator { id: t.id, cwd: t.cwd, title: t.title, started_ms: t.started_ms, modified_ms: t.modified_ms, events, agents }
 }
 
 /// Link each seed to its OpenCode session, then look inside that session for agents it started.
@@ -243,12 +250,10 @@ fn expand<'a>(
     })
 }
 
-/// Follow-up to a worker: `opencode run -s <session> <text>`, detached so the UI returns at once.
-///
-/// This starts an agent that can run tools, so it only accepts same-origin JSON posts: the
-/// `Origin` host must match `Host`, which stops other websites from driving a local server.
-async fn send(headers: HeaderMap, Json(req): Json<SendRequest>) -> StatusCode {
-    let same_origin = match (headers.get("origin"), headers.get("host")) {
+/// These endpoints start or steer agents that can run tools, so they only accept same-origin
+/// posts: the `Origin` host must match `Host`, which stops other websites driving a local server.
+fn same_origin(headers: &HeaderMap) -> bool {
+    match (headers.get("origin"), headers.get("host")) {
         (Some(origin), Some(host)) => origin
             .to_str()
             .ok()
@@ -256,9 +261,29 @@ async fn send(headers: HeaderMap, Json(req): Json<SendRequest>) -> StatusCode {
             .zip(host.to_str().ok())
             .is_some_and(|(o, h)| o == h),
         _ => false,
-    };
+    }
+}
+
+/// Message for the Claude orchestrator: appended to the session's inbox file.
+async fn message(headers: HeaderMap, UrlPath(id): UrlPath<String>, Json(req): Json<SendMessage>) -> StatusCode {
     let text = req.text.trim();
-    if !same_origin || text.is_empty() || text.len() > 20_000 {
+    if !same_origin(&headers) || text.is_empty() || text.len() > 20_000 {
+        return StatusCode::FORBIDDEN;
+    }
+    if transcript::find(&id).is_none() {
+        return StatusCode::NOT_FOUND;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+    match inbox::append(&id, now, text) {
+        Ok(()) => StatusCode::ACCEPTED,
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// Follow-up to a worker: `opencode run -s <session> <text>`, detached so the UI returns at once.
+async fn send(headers: HeaderMap, Json(req): Json<SendRequest>) -> StatusCode {
+    let text = req.text.trim();
+    if !same_origin(&headers) || text.is_empty() || text.len() > 20_000 {
         return StatusCode::FORBIDDEN;
     }
     if !req.opencode_session.starts_with("ses_") || !req.opencode_session.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {

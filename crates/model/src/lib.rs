@@ -9,6 +9,8 @@ pub struct Orchestrator {
     pub cwd: Option<String>,
     pub title: String,
     pub started_ms: Option<i64>,
+    /// When the transcript last changed; a session is "active" if this is recent.
+    pub modified_ms: i64,
     /// The orchestrator's own thread: what the user asked, what Claude said and did.
     pub events: Vec<Event>,
     pub agents: Vec<Agent>,
@@ -95,5 +97,11 @@ pub struct SessionSummary {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SendRequest {
     pub opencode_session: String,
+    pub text: String,
+}
+
+/// Body of `POST /api/sessions/{id}/message`: a message for the Claude orchestrator's main thread.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendMessage {
     pub text: String,
 }

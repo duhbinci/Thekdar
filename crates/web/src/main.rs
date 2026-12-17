@@ -1,4 +1,5 @@
 //! Thekdar web UI: sessions on the left, the selected thread in the middle, the agent graph on the right.
+//! Both sidebars collapse to an icon rail, like Teams.
 
 mod api;
 mod composer;
@@ -17,6 +18,58 @@ fn main() {
     leptos::mount::mount_to_body(App);
 }
 
+fn store_get(key: &str) -> Option<String> {
+    web_sys::window()?.local_storage().ok()??.get_item(key).ok()?
+}
+
+fn store_set(key: &str, value: &str) {
+    if let Some(Ok(Some(s))) = web_sys::window().map(|w| w.local_storage()) {
+        let _ = s.set_item(key, value);
+    }
+}
+
+fn panel_icon() -> impl IntoView {
+    view! {
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+            <path d="M9 4v16"></path>
+        </svg>
+    }
+}
+
+#[derive(Clone, PartialEq)]
+enum Row {
+    Header(&'static str),
+    Session(SessionSummary),
+}
+
+fn is_live(s: &SessionSummary) -> bool {
+    time::is_recent(s.modified_ms, time::ACTIVE_MS)
+}
+
+fn session_button(s: SessionSummary, selected: RwSignal<Option<String>>, pick: impl Fn(String) + Copy + 'static) -> impl IntoView {
+    let id = s.id.clone();
+    let id2 = s.id.clone();
+    let live = is_live(&s);
+    let calls = s.agent_calls;
+    view! {
+        <button class="session" class:active=move || selected.get().as_deref() == Some(id.as_str())
+            on:click=move |_| pick(id2.clone())>
+            <div class="session-title">
+                <span class="live" class:on=live></span>
+                <span class="ellipsis">{s.title.clone()}</span>
+                <Show when=move || live><span class="live-tag">"Live"</span></Show>
+            </div>
+            <div class="session-meta">
+                <span class="chip">{s.project.clone()}</span>
+                <span>{time::ago(s.modified_ms)}</span>
+                <Show when=move || { calls > 0 }><span class="count">{calls}" agents"</span></Show>
+            </div>
+        </button>
+    }
+}
+
 #[component]
 fn App() -> impl IntoView {
     let sessions = RwSignal::new(Vec::<SessionSummary>::new());
@@ -30,8 +83,15 @@ fn App() -> impl IntoView {
     // None = the orchestrator's own thread; Some(key) = that agent's thread.
     let focus = RwSignal::new(None::<String>);
     let filter = RwSignal::new(String::new());
+    let agents_only = RwSignal::new(store_get("thekdar.agents_only").as_deref() == Some("1"));
+    let left_open = RwSignal::new(store_get("thekdar.left").as_deref() != Some("0"));
+    let right_open = RwSignal::new(store_get("thekdar.right").as_deref() != Some("0"));
     let tick = RwSignal::new(0u32);
     Interval::new(3_000, move || tick.update(|t| *t = t.wrapping_add(1))).forget();
+
+    Effect::new(move |_| store_set("thekdar.left", if left_open.get() { "1" } else { "0" }));
+    Effect::new(move |_| store_set("thekdar.right", if right_open.get() { "1" } else { "0" }));
+    Effect::new(move |_| store_set("thekdar.agents_only", if agents_only.get() { "1" } else { "0" }));
 
     Effect::new(move |_| {
         tick.get();
@@ -67,45 +127,94 @@ fn App() -> impl IntoView {
         }
     };
 
+    let matches_filter = move |s: &SessionSummary| {
+        let q = filter.get().to_lowercase();
+        q.is_empty() || s.title.to_lowercase().contains(&q) || s.project.to_lowercase().contains(&q)
+    };
+
+    let active_rows = move || {
+        tick.get();
+        sessions.get().into_iter().filter(|s| is_live(s) && matches_filter(s)).collect::<Vec<_>>()
+    };
+
+    let history_rows = move || {
+        tick.get();
+        let only = agents_only.get();
+        let mut rows: Vec<Row> = Vec::new();
+        let mut last = "";
+        for s in sessions.get().into_iter().filter(|s| !is_live(s) && matches_filter(s) && (!only || s.agent_calls > 0)) {
+            let label = time::day_label(s.modified_ms);
+            if label != last {
+                rows.push(Row::Header(label));
+                last = label;
+            }
+            rows.push(Row::Session(s));
+        }
+        rows
+    };
+
+    let rail_sessions = move || {
+        tick.get();
+        let all = sessions.get();
+        let (live, old): (Vec<_>, Vec<_>) = all.into_iter().partition(is_live);
+        live.into_iter().chain(old.into_iter().take(12)).collect::<Vec<_>>()
+    };
+
     view! {
-        <div class="app">
+        <div class="app" class:left-collapsed=move || !left_open.get() class:right-collapsed=move || !right_open.get()>
             <aside class="left">
-                <div class="brand"><span class="logo">"T"</span><span>"Thekdar"</span></div>
-                <input class="search" placeholder="Filter sessions…"
-                    on:input=move |ev| filter.set(event_target_value(&ev)) />
-                <div class="section-label">"Claude sessions"</div>
-                <div class="session-list">
-                    <For
-                        each=move || {
-                            let q = filter.get().to_lowercase();
-                            sessions.get().into_iter()
-                                .filter(|s| q.is_empty() || s.title.to_lowercase().contains(&q) || s.project.to_lowercase().contains(&q))
-                                .collect::<Vec<_>>()
-                        }
-                        key=|s| (s.id.clone(), s.modified_ms, s.agent_calls)
-                        children=move |s| {
-                            let id = s.id.clone();
-                            let id2 = s.id.clone();
-                            let live = time::is_recent(s.modified_ms, 5 * 60_000);
-                            view! {
-                                <button class="session" class:active=move || selected.get().as_deref() == Some(id.as_str())
-                                    on:click=move |_| pick(id2.clone())>
-                                    <div class="session-title">
-                                        <span class="live" class:on=live></span>
-                                        <span class="ellipsis">{s.title.clone()}</span>
-                                    </div>
-                                    <div class="session-meta">
-                                        <span class="chip">{s.project.clone()}</span>
-                                        <span>{time::ago(s.modified_ms)}</span>
-                                        <Show when=move || { s.agent_calls > 0 }>
-                                            <span class="count">{s.agent_calls}" calls"</span>
-                                        </Show>
-                                    </div>
-                                </button>
-                            }
-                        }
-                    />
+                <div class="side-top">
+                    <div class="brand"><span class="logo">"T"</span><span class="brand-name">"Thekdar"</span></div>
+                    <button class="icon-btn" title=move || if left_open.get() { "Collapse sidebar" } else { "Expand sidebar" }
+                        on:click=move |_| left_open.update(|o| *o = !*o)>{panel_icon()}</button>
                 </div>
+                <Show when=move || left_open.get()
+                    fallback=move || view! {
+                        <div class="rail">
+                            <For each=rail_sessions key=|s| (s.id.clone(), s.modified_ms)
+                                children=move |s| {
+                                    let id = s.id.clone();
+                                    let id2 = s.id.clone();
+                                    let live = is_live(&s);
+                                    let letter = s.title.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+                                    view! {
+                                        <button class="rail-btn" class:active=move || selected.get().as_deref() == Some(id.as_str())
+                                            class:old=!live title=s.title.clone() on:click=move |_| pick(id2.clone())>
+                                            <span class="rail-letter">{letter}</span>
+                                            <Show when=move || live><span class="rail-dot dot running"></span></Show>
+                                        </button>
+                                    }
+                                } />
+                        </div>
+                    }>
+                    <input class="search" placeholder="Filter sessions…" on:input=move |ev| filter.set(event_target_value(&ev)) />
+
+                    <div class="section-label">"Active"<span class="section-aside">{move || active_rows().len()}</span></div>
+                    <div class="session-list">
+                        <For each=active_rows key=|s| (s.id.clone(), s.modified_ms, s.agent_calls)
+                            children=move |s| session_button(s, selected, pick) />
+                        <Show when=move || active_rows().is_empty()>
+                            <div class="muted pad-sm">"No active sessions. A session is active while its transcript changes."</div>
+                        </Show>
+                    </div>
+
+                    <div class="section-label">
+                        "History"
+                        <label class="toggle">
+                            <input type="checkbox" prop:checked=move || agents_only.get()
+                                on:change=move |ev| agents_only.set(event_target_checked(&ev)) />
+                            "Agents only"
+                        </label>
+                    </div>
+                    <div class="session-list">
+                        <For each=history_rows
+                            key=|r| match r { Row::Header(h) => (h.to_string(), 0, 0), Row::Session(s) => (s.id.clone(), s.modified_ms, s.agent_calls) }
+                            children=move |r| match r {
+                                Row::Header(h) => view! { <div class="day-label">{h}</div> }.into_any(),
+                                Row::Session(s) => session_button(s, selected, pick).into_any(),
+                            } />
+                    </div>
+                </Show>
             </aside>
 
             <main class="center">
@@ -122,10 +231,20 @@ fn App() -> impl IntoView {
             </main>
 
             <aside class="right">
-                <Show when=move || orch.get().is_some()
-                    fallback=|| view! { <div class="section-label">"Agents"</div><div class="muted pad">"No session selected."</div> }>
-                    <graph::Graph orch=orch focus=focus />
-                </Show>
+                <div class="side-top right-top">
+                    <button class="icon-btn flip" title=move || if right_open.get() { "Collapse agents" } else { "Expand agents" }
+                        on:click=move |_| right_open.update(|o| *o = !*o)>{panel_icon()}</button>
+                    <Show when=move || right_open.get()><span class="side-title">"Agents"</span></Show>
+                </div>
+                {move || {
+                    if orch.get().is_none() {
+                        view! { <div class="muted pad">{move || if right_open.get() { "No session selected." } else { "" }}</div> }.into_any()
+                    } else if right_open.get() {
+                        view! { <graph::Graph orch=orch focus=focus /> }.into_any()
+                    } else {
+                        view! { <graph::Rail orch=orch focus=focus /> }.into_any()
+                    }
+                }}
             </aside>
         </div>
     }

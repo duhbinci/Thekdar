@@ -4,10 +4,16 @@ use js_sys::JsString;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use thekdar_model::{Orchestrator, SendRequest};
+use thekdar_model::{Orchestrator, SendMessage, SendRequest};
 use web_sys::HtmlTextAreaElement;
 
 use crate::{api, md};
+
+#[derive(Clone, PartialEq)]
+enum Target {
+    Agent(String, String),
+    Main(String),
+}
 
 /// Replace the textarea selection with `f(selection)`, then re-select the replacement.
 /// Offsets are UTF-16 code units, which is what the DOM selection API uses.
@@ -38,27 +44,37 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
     let note = RwSignal::new(None::<(bool, String)>);
     let area = NodeRef::<html::Textarea>::new();
 
-    // The agent we can message: the focused one, if it has a linked OpenCode session.
-    let target = Memo::new(move |_| {
-        let key = focus.get()?;
-        orch.get()?
+    // Main thread (Claude) unless an agent is focused; an agent needs a linked OpenCode session.
+    let target = Memo::new(move |_| match focus.get() {
+        None => orch.get().map(|o| Target::Main(o.id)),
+        Some(key) => orch
+            .get()?
             .agents
             .into_iter()
             .find(|a| a.key == key)
-            .and_then(|a| a.opencode_session.map(|s| (s, a.title)))
+            .and_then(|a| a.opencode_session.map(|s| Target::Agent(s, a.title))),
     });
 
     let send = move || {
         let body = text.get_untracked();
-        let Some((session, title)) = target.get_untracked() else { return };
+        let Some(target) = target.get_untracked() else { return };
         if body.trim().is_empty() {
             return;
         }
         spawn_local(async move {
-            let status = api::post_json("/api/agents/send", &SendRequest { opencode_session: session, text: body }).await;
+            let (status, ok_note) = match target {
+                Target::Agent(session, title) => (
+                    api::post_json("/api/agents/send", &SendRequest { opencode_session: session, text: body }).await,
+                    format!("Sent to {title}. It will appear in the thread shortly."),
+                ),
+                Target::Main(id) => (
+                    api::post_json(&format!("/api/sessions/{id}/message"), &SendMessage { text: body }).await,
+                    "Queued for Claude. It is delivered while the session is watching its Thekdar inbox.".to_string(),
+                ),
+            };
             if status == 202 {
                 text.set(String::new());
-                note.set(Some((true, format!("Sent to {title}. It will appear in the thread shortly."))));
+                note.set(Some((true, ok_note)));
             } else {
                 note.set(Some((false, format!("Could not send (HTTP {status})."))));
             }
@@ -109,9 +125,9 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
             <div class="composer-foot">
                 <div class="target">
                     {move || match target.get() {
-                        Some((_, title)) => view! { <span>"To "<strong>{title}</strong></span> }.into_any(),
-                        None if focus.get().is_some() => view! { <span class="muted">"This agent has no linked OpenCode session, so it can't be messaged."</span> }.into_any(),
-                        None => view! { <span class="muted">"Select an agent in the graph to message it. Messaging the Claude orchestrator needs the mailbox, which isn't built yet."</span> }.into_any(),
+                        Some(Target::Agent(_, title)) => view! { <span>"To "<strong>{title}</strong></span> }.into_any(),
+                        Some(Target::Main(_)) => view! { <span>"To "<strong>"Claude"</strong>" · main thread"</span> }.into_any(),
+                        None => view! { <span class="muted">"This agent has no linked OpenCode session, so it can't be messaged."</span> }.into_any(),
                     }}
                     {move || note.get().map(|(ok, m)| view! { <span class=if ok { "note ok" } else { "note err" }>{m}</span> })}
                 </div>

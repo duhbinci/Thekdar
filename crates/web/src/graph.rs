@@ -112,3 +112,29 @@ pub fn Graph(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String
         </div>
     }
 }
+
+/// Collapsed right sidebar: one status dot per agent, like an icon rail.
+#[component]
+pub fn Rail(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<String>>) -> impl IntoView {
+    let nodes = Memo::new(move |_| orch.get().map(|o| layout(&o)).unwrap_or_default());
+    view! {
+        <div class="rail">
+            <For
+                each=move || nodes.get()
+                key=|n| (n.key.clone(), n.title.clone(), n.status.map(|s| s as u8))
+                children=move |n| {
+                    let key = n.key.clone();
+                    let key2 = n.key.clone();
+                    let letter = n.title.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                    view! {
+                        <button class="rail-btn" class:active=move || focus.get() == key title=n.title.clone()
+                            on:click=move |_| focus.set(key2.clone())>
+                            <span class="rail-letter">{letter}</span>
+                            <span class=format!("rail-dot {}", dot_class(n.status))></span>
+                        </button>
+                    }
+                }
+            />
+        </div>
+    }
+}

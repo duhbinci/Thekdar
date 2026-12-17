@@ -40,6 +40,7 @@ pub struct Transcript {
     pub cwd: Option<String>,
     pub title: String,
     pub started_ms: Option<i64>,
+    pub modified_ms: i64,
     pub calls: Vec<Call>,
     /// Claude's own thread, in order.
     pub events: Vec<Event>,
@@ -116,6 +117,12 @@ fn result_text(block: &Value) -> String {
 
 pub fn load(path: &Path) -> anyhow::Result<Transcript> {
     let raw = std::fs::read_to_string(path)?;
+    let modified_ms = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
     let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_string();
     let mut cwd = None;
     let mut title = None;
@@ -180,6 +187,7 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
         cwd,
         title: title.unwrap_or_else(|| "(untitled session)".into()),
         started_ms,
+        modified_ms,
         calls,
         events,
     })
