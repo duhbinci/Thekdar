@@ -4,6 +4,7 @@ mod artifacts;
 mod commands;
 mod inbox;
 mod runtime;
+mod usage;
 mod opencode;
 mod transcript;
 
@@ -29,6 +30,7 @@ struct Cache {
     exports: HashMap<String, (Instant, Option<serde_json::Value>)>,
     /// Finished sessions, kept briefly so rapid polls and file opens do not rebuild everything.
     built: HashMap<String, (Instant, Arc<Orchestrator>)>,
+    usage: HashMap<u32, (Instant, thekdar_model::Usage)>,
 }
 
 type Shared = Arc<Mutex<Cache>>;
@@ -53,6 +55,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/chats", post(new_chat))
         .route("/api/dirs", get(dirs))
         .route("/api/models", get(models))
+        .route("/api/usage", get(usage_report))
         .fallback_service(ServeDir::new(&dist).fallback(ServeFile::new(index)))
         .with_state(Shared::default());
 
@@ -492,4 +495,22 @@ async fn dirs(axum::extract::Query(q): axum::extract::Query<DirQuery>) -> Reply<
 
 async fn models() -> Json<thekdar_model::ModelList> {
     Json(runtime::models().await)
+}
+
+#[derive(serde::Deserialize)]
+struct UsageQuery {
+    days: Option<u32>,
+}
+
+/// Scanning every transcript is slow, so a result is reused for a minute.
+async fn usage_report(State(cache): State<Shared>, axum::extract::Query(q): axum::extract::Query<UsageQuery>) -> Json<thekdar_model::Usage> {
+    let days = q.days.unwrap_or(7).clamp(1, 90);
+    if let Some((at, u)) = cache.lock().await.usage.get(&days) {
+        if at.elapsed() < std::time::Duration::from_secs(60) {
+            return Json(u.clone());
+        }
+    }
+    let u = usage::collect(days).await;
+    cache.lock().await.usage.insert(days, (Instant::now(), u.clone()));
+    Json(u)
 }

@@ -195,3 +195,46 @@ pub struct ModelList {
     pub claude: Vec<ModelInfo>,
     pub opencode: Vec<String>,
 }
+
+/// Token counts for some span of use. Counts are tokens, not dollars.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TokenTotals {
+    pub input: u64,
+    pub output: u64,
+    pub reasoning: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub requests: u64,
+    /// Only set when the provider reports a cost.
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelUsage {
+    pub model: String,
+    pub totals: TokenTotals,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayUsage {
+    pub date: String,
+    /// Input + output + reasoning tokens, so cache reads do not drown the chart.
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderUsage {
+    pub name: String,
+    pub available: bool,
+    pub note: Option<String>,
+    pub total: TokenTotals,
+    pub by_model: Vec<ModelUsage>,
+    pub by_day: Vec<DayUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Usage {
+    pub days: u32,
+    pub generated_ms: i64,
+    pub providers: Vec<ProviderUsage>,
+}

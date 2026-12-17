@@ -7,6 +7,7 @@ mod composer;
 mod graph;
 mod md;
 mod runtime;
+mod settings;
 mod thread;
 mod time;
 
@@ -90,6 +91,7 @@ fn App() -> impl IntoView {
     let history_open = RwSignal::new(store_get("thekdar.history").as_deref() == Some("1"));
     let left_open = RwSignal::new(store_get("thekdar.left").as_deref() != Some("0"));
     let show_new = RwSignal::new(false);
+    let show_settings = RwSignal::new(false);
     let right_tab = RwSignal::new(false); // false: Agents, true: Files
     let art_open = RwSignal::new(None::<String>);
     let right_open = RwSignal::new(store_get("thekdar.right").as_deref() != Some("0"));
@@ -131,6 +133,7 @@ fn App() -> impl IntoView {
     });
 
     let pick = move |id: String| {
+        show_settings.set(false);
         if selected.get_untracked().as_deref() != Some(id.as_str()) {
             orch.set(None);
             focus.set(None);
@@ -237,15 +240,24 @@ fn App() -> impl IntoView {
                         </div>
                     </Show>
                 </Show>
+                <button class="settings-link" class:on=move || show_settings.get() title="Settings and usage"
+                    on:click=move |_| show_settings.update(|s| *s = !*s)>
+                    <span>"⚙"</span><span class="sl-label">"Settings & usage"</span>
+                </button>
             </aside>
 
             <main class="center">
-                <Show when=move || orch.get().is_some()
+                <Show when=move || show_settings.get()>
+                    <settings::Page show=show_settings />
+                </Show>
+                <Show when=move || !show_settings.get() && orch.get().is_some()
                     fallback=move || view! {
-                        <div class="empty">
-                            <div class="empty-title">{move || if selected.get().is_some() { "Loading session…" } else { "Select a session" }}</div>
-                            <div class="empty-sub">"Pick a Claude session on the left to see its thread and the agents it started."</div>
-                        </div>
+                        <Show when=move || !show_settings.get()>
+                            <div class="empty">
+                                <div class="empty-title">{move || if selected.get().is_some() { "Loading session…" } else { "Select a session" }}</div>
+                                <div class="empty-sub">"Pick a Claude session on the left to see its thread and the agents it started."</div>
+                            </div>
+                        </Show>
                     }>
                     <thread::Thread orch=orch focus=focus />
                     <runtime::Dock orch=orch tick=tick />
