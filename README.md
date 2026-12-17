@@ -108,11 +108,15 @@ Register it once per tool:
 claude mcp add --scope user thekdar -- ~/.local/bin/thekdar mcp
 ```
 
-For OpenCode, add to `~/.config/opencode/opencode.json` (format from OpenCode's docs, not verified here):
+For OpenCode (tested with v2.3.0), let it write its own config entry:
 
-```json
-{ "mcp": { "thekdar": { "type": "local", "command": ["/home/<you>/.local/bin/thekdar", "mcp"], "enabled": true } } }
+```sh
+opencode mcp add --global thekdar -- ~/.local/bin/thekdar mcp
 ```
+
+An OpenCode server that was already running keeps its old config until it restarts; new `opencode run` commands pick
+it up. `opencode mcp list` may still say "No MCP servers configured" even when it works. OpenCode calls MCP tools
+through its Code Mode `execute` tool by default, and a long `mailbox_wait` has not been tested through it.
 
 Then tell Claude to hand work out with the channel in the prompt, for example: "Use the thekdar mailbox on channel
 `<session-id>.fix-login`: post progress as you go and a `result` when done", and to `mailbox_wait` on it.
