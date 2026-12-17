@@ -267,6 +267,7 @@ fn event_view(e: Event, agent: Option<String>) -> AnyView {
         }
         .into_any(),
         (who, _) => {
+            let mark = (who == Who::Claude && agent.is_none()).then(|| view! { <span class="claude-mark" inner_html=CLAUDE_MARK></span> });
             let (class, avatar, name) = match who {
                 Who::User => ("user", "Y", "You".to_string()),
                 Who::Claude => match &agent {
@@ -276,11 +277,12 @@ fn event_view(e: Event, agent: Option<String>) -> AnyView {
                 Who::Agent => ("agent", "D", agent.clone().unwrap_or_else(|| "Agent".into())),
             };
             let html = md::render(&e.body);
+            let class = if who == Who::Claude && agent.is_some() { format!("{class} to-agent") } else { class.to_string() };
             view! {
                 <div class=format!("msg {class}")>
                     <div class="avatar">{avatar}</div>
                     <div class="bubble">
-                        <div class="msg-head"><span class="msg-name">{name}</span><span class="clock">{clock}</span></div>
+                        <div class="msg-head">{mark}<span class="msg-name">{name}</span><span class="clock">{clock}</span></div>
                         <div class="md" inner_html=html></div>
                     </div>
                 </div>
@@ -289,3 +291,7 @@ fn event_view(e: Event, agent: Option<String>) -> AnyView {
         }
     }
 }
+
+/// A twelve-ray starburst in the accent colour: an approximation of Claude's look, drawn here
+/// rather than the official asset. Swap this one constant to use a different mark.
+pub const CLAUDE_MARK: &str = r#"<svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.3"><path d="M12 2.5v6" transform="rotate(0 12 12)"/><path d="M12 4.5v4" transform="rotate(30 12 12)"/><path d="M12 2.5v6" transform="rotate(60 12 12)"/><path d="M12 4.5v4" transform="rotate(90 12 12)"/><path d="M12 2.5v6" transform="rotate(120 12 12)"/><path d="M12 4.5v4" transform="rotate(150 12 12)"/><path d="M12 2.5v6" transform="rotate(180 12 12)"/><path d="M12 4.5v4" transform="rotate(210 12 12)"/><path d="M12 2.5v6" transform="rotate(240 12 12)"/><path d="M12 4.5v4" transform="rotate(270 12 12)"/><path d="M12 2.5v6" transform="rotate(300 12 12)"/><path d="M12 4.5v4" transform="rotate(330 12 12)"/></g></svg>"#;

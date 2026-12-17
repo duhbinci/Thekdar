@@ -49,11 +49,33 @@ Do not bind it to a LAN address or put it behind a proxy without adding authenti
 
 ## Sending
 
-The composer sends a follow-up to the selected agent with `opencode run -s <session>`. The endpoint starts an
-agent that can run tools, so it only accepts same-origin POSTs and binds to localhost by default. Do not expose it
-beyond localhost without adding authentication.
+Enter sends and Shift+Enter adds a line. Messages queue and go out oldest first; one for an agent waits until that
+agent finishes its turn, because two `opencode run` calls on one session would overlap.
+
+- **To an agent:** `opencode run -s <session>` runs the follow-up. The endpoint starts an agent that can run tools, so
+  it only accepts same-origin POSTs and binds to localhost by default. Do not expose it beyond localhost without
+  adding authentication.
+- **To Claude (main thread):** appended to `~/.local/share/thekdar/inbox/<session-id>.jsonl` (owner-only
+  permissions). Claude Code only sees it if something tails that file, for example a `Monitor` running
+  `tail -n0 -F <file> | jq -r --unbuffered '.text'` inside that session.
+- **Slash commands:** typing `/` lists your skills (`~/.claude/skills`, the project's `.claude/skills`) and a few
+  bundled ones. Terminal-only built-ins (`/rename`, `/compact`, `/clear`, `/model`, …) are listed but struck through;
+  Claude cannot run them, so the composer refuses to send them. The bundled list is hardcoded and can drift.
+
+## Files
+
+The right sidebar's **Files** tab lists files the session wrote: Claude's `Write` calls and `cat > file <<EOF`
+heredocs, plus the same from each agent. Markdown renders, HTML and SVG preview in a sandboxed frame (no scripts),
+everything else shows as code. Content is as written at that moment, so later edits and patches are not reflected, and
+paths that contain unresolved shell variables (`$S/x.py`) are shown as they appeared.
+
+## Fonts
+
+Inter, Source Serif 4 and JetBrains Mono are bundled in `crates/web/fonts` (SIL Open Font License 1.1) so the UI looks
+the same on every machine and works offline. The Claude mark in `thread.rs` (`CLAUDE_MARK`) is a drawn approximation,
+not the official logo.
 
 ## Not built yet
 
-Messaging the Claude orchestrator, and the two-way mailbox (task, wait, progress, question, result) with MCP
-servers for Claude Code and OpenCode.
+The two-way mailbox (task, wait, progress, question, result) with MCP servers for Claude Code and OpenCode, so Claude
+can wait on an agent and receive its status instead of polling.

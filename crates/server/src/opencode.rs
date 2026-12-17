@@ -57,6 +57,8 @@ pub struct Parsed {
     pub events: Vec<Event>,
     /// Shell commands the worker ran: (time, command, output). Used to find nested agents.
     pub commands: Vec<(Option<i64>, String, String)>,
+    /// Files the worker wrote: (path, content, time).
+    pub files: Vec<(String, String, Option<i64>)>,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -90,6 +92,7 @@ pub fn parse(export: &Value) -> Parsed {
 
     let mut events = Vec::new();
     let mut commands = Vec::new();
+    let mut files: Vec<(String, String, Option<i64>)> = Vec::new();
     for msg in export["messages"].as_array().into_iter().flatten() {
         let at = msg.pointer("/time/created").and_then(Value::as_i64);
         match msg.get("type").and_then(Value::as_str) {
@@ -145,6 +148,16 @@ pub fn parse(export: &Value) -> Parsed {
                             if matches!(name, "shell" | "bash") {
                                 if let Some(cmd) = part.pointer("/state/input/command").and_then(Value::as_str) {
                                     commands.push((pat, cmd.to_string(), output.clone()));
+                                    for (path, body) in crate::artifacts::heredoc_files(cmd) {
+                                        files.push((path, body, pat));
+                                    }
+                                }
+                            }
+                            if name == "write" {
+                                let path = part.pointer("/state/input/path").and_then(Value::as_str);
+                                let body = part.pointer("/state/input/content").and_then(Value::as_str);
+                                if let (Some(path), Some(body)) = (path, body) {
+                                    files.push((path.to_string(), body.to_string(), pat));
                                 }
                             }
                             events.push(Event {
@@ -174,5 +187,6 @@ pub fn parse(export: &Value) -> Parsed {
         tokens,
         events,
         commands,
+        files,
     }
 }

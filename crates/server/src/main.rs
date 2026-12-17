@@ -1,5 +1,6 @@
 //! Thekdar server: JSON API over Claude transcripts + OpenCode sessions, plus the static web UI.
 
+mod artifacts;
 mod commands;
 mod inbox;
 mod opencode;
@@ -139,6 +140,7 @@ struct Ctx {
     cache: Shared,
     sessions: Vec<opencode::SessionInfo>,
     claimed: Mutex<HashSet<String>>,
+    artifacts: Mutex<Vec<thekdar_model::Artifact>>,
 }
 
 async fn build(t: transcript::Transcript, cache: Shared) -> Orchestrator {
@@ -152,10 +154,13 @@ async fn build(t: transcript::Transcript, cache: Shared) -> Orchestrator {
         let pos = events.iter().position(|e| e.at_ms.is_some_and(|x| x > at)).unwrap_or(events.len());
         events.insert(pos, Event { at_ms: Some(at), who: Who::User, kind: Kind::Instruction, title: "You (Thekdar)".into(), body: text });
     }
-    let ctx = Ctx { cache, sessions, claimed: Mutex::new(HashSet::new()) };
+    let ctx = Ctx { cache, sessions, claimed: Mutex::new(HashSet::new()), artifacts: Mutex::new(Vec::new()) };
     let mut agents = Vec::new();
     expand(&ctx, seeds, None, 0, &mut agents).await;
-    Orchestrator { id: t.id, cwd: t.cwd, title: t.title, started_ms: t.started_ms, modified_ms: t.modified_ms, events, agents }
+    let mut all = t.artifacts;
+    all.extend(ctx.artifacts.lock().await.drain(..));
+    let artifacts = artifacts::dedupe(all);
+    Orchestrator { id: t.id, cwd: t.cwd, title: t.title, started_ms: t.started_ms, modified_ms: t.modified_ms, events, artifacts, agents }
 }
 
 /// Link each seed to its OpenCode session, then look inside that session for agents it started.
@@ -197,6 +202,9 @@ fn expand<'a>(
             let agent = match export {
                 Some(v) => {
                     let p = opencode::parse(&v);
+                    ctx.artifacts.lock().await.extend(
+                        p.files.iter().map(|(path, body, at)| artifacts::make(path, body, *at, Some(seed.title.clone()))),
+                    );
                     if depth < MAX_DEPTH {
                         let calls: Vec<Call> = p
                             .commands

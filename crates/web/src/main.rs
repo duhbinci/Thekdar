@@ -2,6 +2,7 @@
 //! Both sidebars collapse to an icon rail, like Teams.
 
 mod api;
+mod artifacts;
 mod composer;
 mod graph;
 mod md;
@@ -84,11 +85,15 @@ fn App() -> impl IntoView {
     let focus = RwSignal::new(None::<String>);
     let filter = RwSignal::new(String::new());
     let agents_only = RwSignal::new(store_get("thekdar.agents_only").as_deref() == Some("1"));
+    let history_open = RwSignal::new(store_get("thekdar.history").as_deref() == Some("1"));
     let left_open = RwSignal::new(store_get("thekdar.left").as_deref() != Some("0"));
+    let right_tab = RwSignal::new(false); // false: Agents, true: Files
+    let art_open = RwSignal::new(None::<String>);
     let right_open = RwSignal::new(store_get("thekdar.right").as_deref() != Some("0"));
     let tick = RwSignal::new(0u32);
     Interval::new(3_000, move || tick.update(|t| *t = t.wrapping_add(1))).forget();
 
+    Effect::new(move |_| store_set("thekdar.history", if history_open.get() { "1" } else { "0" }));
     Effect::new(move |_| store_set("thekdar.left", if left_open.get() { "1" } else { "0" }));
     Effect::new(move |_| store_set("thekdar.right", if right_open.get() { "1" } else { "0" }));
     Effect::new(move |_| store_set("thekdar.agents_only", if agents_only.get() { "1" } else { "0" }));
@@ -161,7 +166,7 @@ fn App() -> impl IntoView {
     };
 
     view! {
-        <div class="app" class:left-collapsed=move || !left_open.get() class:right-collapsed=move || !right_open.get()>
+        <div class="app" class:left-collapsed=move || !left_open.get() class:right-collapsed=move || !right_open.get() class:viewing=move || right_tab.get() && art_open.get().is_some()>
             <aside class="left">
                 <div class="side-top">
                     <div class="brand"><span class="logo">"T"</span><span class="brand-name">"Thekdar"</span></div>
@@ -198,22 +203,26 @@ fn App() -> impl IntoView {
                         </Show>
                     </div>
 
-                    <div class="section-label">
+                    <button class="section-toggle" on:click=move |_| history_open.update(|o| *o = !*o)>
+                        <span class="chev" class:open=move || history_open.get()>"▸"</span>
                         "History"
-                        <label class="toggle">
+                        <span class="section-aside">{move || { tick.get(); sessions.get().iter().filter(|s| !is_live(s)).count() }}</span>
+                    </button>
+                    <Show when=move || history_open.get()>
+                        <label class="toggle pad-sm">
                             <input type="checkbox" prop:checked=move || agents_only.get()
                                 on:change=move |ev| agents_only.set(event_target_checked(&ev)) />
-                            "Agents only"
+                            "Only sessions with agents"
                         </label>
-                    </div>
-                    <div class="session-list">
-                        <For each=history_rows
-                            key=|r| match r { Row::Header(h) => (h.to_string(), 0, 0), Row::Session(s) => (s.id.clone(), s.modified_ms, s.agent_calls) }
-                            children=move |r| match r {
-                                Row::Header(h) => view! { <div class="day-label">{h}</div> }.into_any(),
-                                Row::Session(s) => session_button(s, selected, pick).into_any(),
-                            } />
-                    </div>
+                        <div class="session-list">
+                            <For each=history_rows
+                                key=|r| match r { Row::Header(h) => (h.to_string(), 0, 0), Row::Session(s) => (s.id.clone(), s.modified_ms, s.agent_calls) }
+                                children=move |r| match r {
+                                    Row::Header(h) => view! { <div class="day-label">{h}</div> }.into_any(),
+                                    Row::Session(s) => session_button(s, selected, pick).into_any(),
+                                } />
+                        </div>
+                    </Show>
                 </Show>
             </aside>
 
@@ -234,15 +243,29 @@ fn App() -> impl IntoView {
                 <div class="side-top right-top">
                     <button class="icon-btn flip" title=move || if right_open.get() { "Collapse agents" } else { "Expand agents" }
                         on:click=move |_| right_open.update(|o| *o = !*o)>{panel_icon()}</button>
-                    <Show when=move || right_open.get()><span class="side-title">"Agents"</span></Show>
+                    <Show when=move || right_open.get()>
+                        <div class="seg tabs2">
+                            <button class:on=move || !right_tab.get() on:click=move |_| right_tab.set(false)>"Agents"</button>
+                            <button class:on=move || right_tab.get() on:click=move |_| right_tab.set(true)>
+                                "Files"
+                                <span class="mini-count">{move || orch.get().map(|o| o.artifacts.len()).unwrap_or(0)}</span>
+                            </button>
+                        </div>
+                    </Show>
                 </div>
                 {move || {
                     if orch.get().is_none() {
                         view! { <div class="muted pad">{move || if right_open.get() { "No session selected." } else { "" }}</div> }.into_any()
-                    } else if right_open.get() {
-                        view! { <graph::Graph orch=orch focus=focus /> }.into_any()
-                    } else {
+                    } else if !right_open.get() {
                         view! { <graph::Rail orch=orch focus=focus /> }.into_any()
+                    } else if right_tab.get() {
+                        if art_open.get().is_some() {
+                            view! { <artifacts::Viewer orch=orch open=art_open /> }.into_any()
+                        } else {
+                            view! { <artifacts::List orch=orch open=art_open /> }.into_any()
+                        }
+                    } else {
+                        view! { <graph::Graph orch=orch focus=focus /> }.into_any()
                     }
                 }}
             </aside>

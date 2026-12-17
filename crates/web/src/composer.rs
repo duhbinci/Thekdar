@@ -202,6 +202,26 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
 
     view! {
         <div class="composer">
+            <Show when=move || !matches.get().is_empty()>
+                <div class="cmd-menu">
+                    <For each=menu_rows
+                        key=|(i, c)| (*i, c.name.clone())
+                        children=move |(i, c)| {
+                            let name = c.name.clone();
+                            view! {
+                                <button class="cmd" class:active=move || sel.get() == i class:dead=!c.runnable type="button"
+                                    on:mousedown=move |ev| {
+                                        ev.prevent_default();
+                                        text.set(format!("/{name} "));
+                                    }>
+                                    <span class="cmd-name">"/"{c.name.clone()}</span>
+                                    <span class="cmd-desc ellipsis">{c.description.clone()}</span>
+                                </button>
+                            }
+                        } />
+                </div>
+            </Show>
+            <div class="composer-card">
             <Show when=move || !queue.get().is_empty()>
                 <div class="queue">
                     <For each=move || queue.get() key=|q| (q.id, q.state.clone())
@@ -235,41 +255,6 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                                             on:click=move |_| queue.update(|v| v.retain(|x| x.id != qid))>"✕"</button>
                                     </Show>
                                 </div>
-                            }
-                        } />
-                </div>
-            </Show>
-            <div class="composer-bar">
-                <div class="tabs">
-                    <button class="tab" class:active=move || !preview.get() on:click=move |_| preview.set(false)>"Write"</button>
-                    <button class="tab" class:active=move || preview.get() on:click=move |_| preview.set(true)>"Preview"</button>
-                </div>
-                <div class="toolbar">
-                    {tool("B", "Bold", |ta, t| transform(ta, t, "bold", |s| format!("**{s}**")))}
-                    {tool("I", "Italic", |ta, t| transform(ta, t, "italic", |s| format!("*{s}*")))}
-                    {tool("S", "Strikethrough", |ta, t| transform(ta, t, "text", |s| format!("~~{s}~~")))}
-                    {tool("</>", "Inline code", |ta, t| transform(ta, t, "code", |s| format!("`{s}`")))}
-                    {tool("{ }", "Code block", |ta, t| transform(ta, t, "code", |s| format!("\n```\n{s}\n```\n")))}
-                    {tool("Link", "Link", |ta, t| transform(ta, t, "text", |s| format!("[{s}](https://)")))}
-                    {tool("❝", "Quote", |ta, t| transform(ta, t, "quote", |s| prefix_lines(s, "> ")))}
-                    {tool("• List", "Bulleted list", |ta, t| transform(ta, t, "item", |s| prefix_lines(s, "- ")))}
-                </div>
-            </div>
-            <Show when=move || !matches.get().is_empty()>
-                <div class="cmd-menu">
-                    <For each=menu_rows
-                        key=|(i, c)| (*i, c.name.clone())
-                        children=move |(i, c)| {
-                            let name = c.name.clone();
-                            view! {
-                                <button class="cmd" class:active=move || sel.get() == i class:dead=!c.runnable type="button"
-                                    on:mousedown=move |ev| {
-                                        ev.prevent_default();
-                                        text.set(format!("/{name} "));
-                                    }>
-                                    <span class="cmd-name">"/"{c.name.clone()}</span>
-                                    <span class="cmd-desc ellipsis">{c.description.clone()}</span>
-                                </button>
                             }
                         } />
                 </div>
@@ -310,6 +295,27 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                         }
                     }></textarea>
             </Show>
+                <div class="composer-row">
+                    <div class="toolbar">
+                    {tool("B", "Bold", |ta, t| transform(ta, t, "bold", |s| format!("**{s}**")))}
+                    {tool("I", "Italic", |ta, t| transform(ta, t, "italic", |s| format!("*{s}*")))}
+                    {tool("S", "Strikethrough", |ta, t| transform(ta, t, "text", |s| format!("~~{s}~~")))}
+                    {tool("</>", "Inline code", |ta, t| transform(ta, t, "code", |s| format!("`{s}`")))}
+                    {tool("{ }", "Code block", |ta, t| transform(ta, t, "code", |s| format!("\n```\n{s}\n```\n")))}
+                    {tool("Link", "Link", |ta, t| transform(ta, t, "text", |s| format!("[{s}](https://)")))}
+                    {tool("❝", "Quote", |ta, t| transform(ta, t, "quote", |s| prefix_lines(s, "> ")))}
+                    {tool("• List", "Bulleted list", |ta, t| transform(ta, t, "item", |s| prefix_lines(s, "- ")))}
+                        <button class="tb preview-toggle" class:on=move || preview.get() type="button"
+                            title="Preview the formatted message" on:click=move |_| preview.update(|p| *p = !*p)>"Preview"</button>
+                    </div>
+                    <button class="send round" title="Send (Enter)" aria-label="Send"
+                        disabled=move || target.get().is_none() || text.get().trim().is_empty()
+                        on:click=move |_| send()>
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4"
+                            stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path></svg>
+                    </button>
+                </div>
+            </div>
             <div class="composer-foot">
                 <div class="target">
                     {move || match target.get() {
@@ -319,8 +325,7 @@ pub fn Composer(orch: RwSignal<Option<Orchestrator>>, focus: RwSignal<Option<Str
                     }}
                     {move || note.get().map(|(ok, m)| view! { <span class=if ok { "note ok" } else { "note err" }>{m}</span> })}
                 </div>
-                <button class="send" disabled=move || target.get().is_none() || text.get().trim().is_empty()
-                    on:click=move |_| send()>"Send"</button>
+                <span class="hint">"Enter to send · Shift+Enter for a new line · / for commands"</span>
             </div>
         </div>
     }

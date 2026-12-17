@@ -13,6 +13,8 @@ pub struct Orchestrator {
     pub modified_ms: i64,
     /// The orchestrator's own thread: what the user asked, what Claude said and did.
     pub events: Vec<Event>,
+    /// Files written during the session, by Claude or by its agents; newest version of each.
+    pub artifacts: Vec<Artifact>,
     pub agents: Vec<Agent>,
 }
 
@@ -113,4 +115,26 @@ pub struct CommandInfo {
     pub description: String,
     /// False for Claude Code built-ins that only work when typed in its terminal.
     pub runnable: bool,
+}
+
+/// A file produced during a session, shown in the artifacts panel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Artifact {
+    pub path: String,
+    pub kind: ArtifactKind,
+    pub content: String,
+    pub at_ms: Option<i64>,
+    /// Title of the agent that wrote it; `None` means Claude itself.
+    pub by: Option<String>,
+    /// True when the content was cut to keep the response small.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArtifactKind {
+    Markdown,
+    Html,
+    Svg,
+    Code,
+    Text,
 }

@@ -44,6 +44,7 @@ pub struct Transcript {
     pub calls: Vec<Call>,
     /// Claude's own thread, in order.
     pub events: Vec<Event>,
+    pub artifacts: Vec<thekdar_model::Artifact>,
 }
 
 fn projects_dir() -> Option<PathBuf> {
@@ -131,6 +132,7 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
     let mut pending: Vec<(String, Option<i64>, Vec<CallKind>)> = Vec::new();
     let mut results: HashMap<String, String> = HashMap::new();
     let mut events: Vec<Event> = Vec::new();
+    let mut artifacts: Vec<thekdar_model::Artifact> = Vec::new();
     let mut seen_lines: HashSet<String> = HashSet::new();
 
     for line in raw.lines() {
@@ -156,9 +158,19 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
                         continue;
                     }
                     let cmd = block.pointer("/input/command").and_then(Value::as_str).unwrap_or("");
+                    for (path, body) in crate::artifacts::heredoc_files(cmd) {
+                        artifacts.push(crate::artifacts::make(&path, &body, parse_ts(&v), None));
+                    }
                     let kinds = parse_command(cmd);
                     if !kinds.is_empty() {
                         pending.push((tid.to_string(), parse_ts(&v), kinds));
+                    }
+                }
+                Some("tool_use") if block.get("name").and_then(Value::as_str) == Some("Write") => {
+                    let path = block.pointer("/input/file_path").and_then(Value::as_str);
+                    let body = block.pointer("/input/content").and_then(Value::as_str);
+                    if let (Some(path), Some(body)) = (path, body) {
+                        artifacts.push(crate::artifacts::make(path, body, parse_ts(&v), None));
                     }
                 }
                 Some("tool_result") => {
@@ -190,6 +202,7 @@ pub fn load(path: &Path) -> anyhow::Result<Transcript> {
         modified_ms,
         calls,
         events,
+        artifacts: crate::artifacts::dedupe(artifacts),
     })
 }
 
