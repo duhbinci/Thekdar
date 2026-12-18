@@ -170,7 +170,9 @@ pub fn plain(path: PathBuf) -> PathBuf {
 mod tests {
     use super::*;
 
+    // .cmd shims and `%dp0%\` paths only exist on Windows.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows .cmd shims only")]
     fn reads_common_cmd_shims() {
         let dir = std::env::temp_dir().join(format!("thekdar-shim-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
