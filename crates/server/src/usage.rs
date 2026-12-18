@@ -135,7 +135,8 @@ fn totals_from(v: &Value, steps: u64, cost: Option<f64>) -> TokenTotals {
 
 /// OpenCode: its own `stats --json`.
 pub async fn opencode(days: u32) -> ProviderUsage {
-    let out = tokio::process::Command::new(crate::platform::command("opencode"))
+    let out = crate::platform::command("opencode")
+        .tokio()
         .args(["stats", "--days", &days.to_string(), "--models", "--cost", "--json"])
         .output()
         .await;

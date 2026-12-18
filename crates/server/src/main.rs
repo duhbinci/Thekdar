@@ -555,19 +555,25 @@ async fn send(State(cache): State<Shared>, headers: HeaderMap, Json(req): Json<S
     if model.is_some_and(|m| !runtime::valid_model(m)) {
         return StatusCode::BAD_REQUEST;
     }
-    let mut cmd = tokio::process::Command::new(platform::command("opencode"));
+    let mut cmd = platform::command("opencode").tokio();
     cmd.args(["run", "-s", &req.opencode_session]);
     if let Some(m) = model {
         cmd.args(["-m", m]);
     }
     match cmd
-        .args(["--", text])
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
     {
-        Ok(_) => {
+        Ok(mut child) => {
+            use tokio::io::AsyncWriteExt;
+            let text = text.to_string();
+            tokio::spawn(async move {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes()).await;
+                }
+            });
             cache.lock().await.built.clear();
             StatusCode::ACCEPTED
         }

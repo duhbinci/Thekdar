@@ -4,7 +4,6 @@ use std::path::Path;
 
 use serde_json::Value;
 use thekdar_model::{Event, Kind, Status, Tokens, Who};
-use tokio::process::Command;
 
 #[derive(Debug, Clone)]
 pub struct SessionInfo {
@@ -14,7 +13,7 @@ pub struct SessionInfo {
 }
 
 async fn run(args: &[&str], cwd: Option<&Path>) -> Option<Vec<u8>> {
-    let mut cmd = Command::new(crate::platform::command("opencode"));
+    let mut cmd = crate::platform::command("opencode").tokio();
     cmd.args(args).kill_on_drop(true);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);

@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use thekdar_model::{DirListing, ModelInfo, ModelList};
-use tokio::process::Command;
 
 const PREFIX: &str = "thekdar-";
 
@@ -22,7 +21,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 async fn tmux(args: &[&str]) -> Option<std::process::Output> {
-    Command::new(crate::platform::command("tmux")).args(args).output().await.ok()
+    crate::platform::command("tmux").tokio().args(args).output().await.ok()
 }
 
 async fn succeeds(args: &[&str]) -> bool {
@@ -112,7 +111,7 @@ pub fn claude_models() -> Vec<ModelInfo> {
 }
 
 async fn opencode_models() -> Vec<String> {
-    match Command::new(crate::platform::command("opencode")).arg("models").output().await {
+    match crate::platform::command("opencode").tokio().arg("models").output().await {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .lines()
             .map(str::trim)
@@ -149,7 +148,8 @@ async fn login_path() -> Option<String> {
                     .find(|p| Path::new(p).exists())
                     .map(|p| p.to_string())
             })?;
-            let run = Command::new(crate::platform::command(&shell))
+            let run = crate::platform::command(&shell)
+                .tokio()
                 .args(["-ic", "printf '__THEKDAR_PATH__%s__END__' \"$PATH\""])
                 .stdin(std::process::Stdio::null())
                 .output();
@@ -167,10 +167,26 @@ async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> R
     }
     let session = name(id);
     let cwd = cwd.display().to_string();
-    let program = crate::platform::command(program).to_string_lossy().into_owned();
-    // Keep the user's own UTF-8 locale; `C.UTF-8` is only a fallback because macOS may not have it.
-    let lang = std::env::var("LANG").ok().filter(|l| l.contains("UTF-8"));
-    let lang = format!("LANG={}", lang.as_deref().unwrap_or("C.UTF-8"));
+    let program = crate::platform::command(program);
+    let shim = program
+        .path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if shim && claude_args.iter().any(|a| a.chars().any(|c| "\"%&|<>^!\r\n".contains(c))) {
+        return Err("The prompt contains characters that cannot be passed safely through this command shim on Windows".into());
+    }
+    let program_path = program.path.to_string_lossy().into_owned();
+    let lang = if cfg!(target_os = "macos") {
+        let utf8 = std::env::var("LANG").ok().filter(|l| {
+            let l = l.to_ascii_lowercase();
+            l.contains("utf-8") || l.contains("utf8")
+        });
+        utf8.unwrap_or_else(|| "en_US.UTF-8".into())
+    } else {
+        "C.UTF-8".into()
+    };
+    let lang = format!("LANG={lang}");
     let mut tmux_args: Vec<String> = [
         "tmux",
         "new-session",
@@ -186,21 +202,23 @@ async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> R
         "-e",
         &lang,
         "--",
-        &program,
+        &program_path,
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
+    tmux_args.extend(program.args.iter().cloned());
     tmux_args.extend(claude_args.iter().cloned());
-    if let Some(path) = login_path().await {
+    if let Some(path) = login_path().await.filter(|_| Path::new("/usr/bin/env").exists()) {
         // tmux hands the pane the client's own PATH and ignores `-e PATH=`, so set it with env(1) right before claude.
-        let at = tmux_args.iter().rposition(|a| a == &program).unwrap_or(tmux_args.len());
+        let at = tmux_args.iter().rposition(|a| a == &program_path).unwrap_or(tmux_args.len());
         tmux_args.splice(at..at, ["/usr/bin/env".to_string(), format!("PATH={path}")]);
     }
 
     // A transient scope keeps a freshly started tmux server out of this service's cgroup, so
     // restarting Thekdar does not kill the user's sessions.
-    let scoped = Command::new(crate::platform::command("systemd-run"))
+    let scoped = crate::platform::command("systemd-run")
+        .tokio()
         .args(["--user", "--scope", "--quiet", "--"])
         .args(&tmux_args)
         .output()
@@ -208,7 +226,8 @@ async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> R
         .map(|o| o.status.success())
         .unwrap_or(false);
     if !scoped {
-        let out = Command::new(crate::platform::command(&tmux_args[0]))
+        let out = crate::platform::command(&tmux_args[0])
+            .tokio()
             .args(&tmux_args[1..])
             .output()
             .await

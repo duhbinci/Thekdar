@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use thekdar_model::{ApkInfo, Device, PhoneOutput};
-use tokio::process::Command;
 
 /// The app this tool is for; actions that name a package only ever use this one.
 const PACKAGE: &str = "dev.duhbinci.glance";
@@ -54,7 +53,7 @@ pub fn valid_serial(s: &str) -> bool {
 }
 
 async fn adb(serial: Option<&str>, args: &[&str], secs: u64) -> Result<std::process::Output, String> {
-    let mut cmd = Command::new(crate::platform::command(adb_path()));
+    let mut cmd = crate::platform::command(adb_path()).tokio();
     if let Some(s) = serial {
         if !valid_serial(s) {
             return Err("Bad device serial".into());
