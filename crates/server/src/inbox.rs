@@ -2,14 +2,10 @@
 //! (`tail -F`) turns each appended line into an event for the orchestrator.
 
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 
 fn dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
-    Some(base.join("thekdar").join("inbox"))
+    Some(crate::platform::data_home()?.join("thekdar").join("inbox"))
 }
 
 pub fn path(session_id: &str) -> Option<PathBuf> {
@@ -19,10 +15,10 @@ pub fn path(session_id: &str) -> Option<PathBuf> {
 pub fn append(session_id: &str, at_ms: i64, text: &str) -> std::io::Result<()> {
     let path = path(session_id).ok_or_else(|| std::io::Error::other("bad session id"))?;
     if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?;
+        crate::platform::create_private_dir(parent)?;
     }
     let line = serde_json::json!({ "at_ms": at_ms, "from": "thekdar-ui", "text": text });
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
+    let mut f = crate::platform::open_private_append(&path)?;
     writeln!(f, "{line}")
 }
 

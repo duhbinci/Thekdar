@@ -30,7 +30,7 @@ fn u(v: &Value, key: &str) -> u64 {
 
 /// Claude Code: every assistant message in transcripts touched within `days`, counted once.
 pub fn claude(days: u32) -> ProviderUsage {
-    let Some(root) = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".claude").join("projects")) else {
+    let Some(root) = crate::platform::home().map(|h| h.join(".claude").join("projects")) else {
         return unavailable("Claude Code", "HOME is not set");
     };
     let cutoff_ms = now_ms() - i64::from(days) * 86_400_000;
@@ -135,7 +135,7 @@ fn totals_from(v: &Value, steps: u64, cost: Option<f64>) -> TokenTotals {
 
 /// OpenCode: its own `stats --json`.
 pub async fn opencode(days: u32) -> ProviderUsage {
-    let out = tokio::process::Command::new("opencode")
+    let out = tokio::process::Command::new(crate::platform::command("opencode"))
         .args(["stats", "--days", &days.to_string(), "--models", "--cost", "--json"])
         .output()
         .await;

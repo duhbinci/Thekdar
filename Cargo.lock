@@ -1710,6 +1710,7 @@ dependencies = [
  "thekdar-model",
  "tokio",
  "tower-http",
+ "uuid",
 ]
 
 [[package]]

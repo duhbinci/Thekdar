@@ -18,15 +18,20 @@ gitleaks, and run `cargo fmt --check` and `cargo clippy -D warnings` when Rust f
 
 ## Requirements
 
+Runs natively on Windows (not WSL), macOS and Linux.
+
 - **tmux** (required). Thekdar opens, resumes, types into and stops Claude sessions inside tmux, so they outlive the
-  browser and SSH. Without it you can still read transcripts, but nothing can be started or messaged.
+  browser and SSH. Without it you can still read transcripts, but nothing can be started or messaged. On Windows use
+  psmux (`winget install marlocarlo.psmux`).
 - **At least one agent CLI** on the server's `PATH`:
   - [`claude`](https://claude.com/claude-code) (Claude Code), for sessions, new chats, and the model and effort pickers;
   - [`opencode`](https://opencode.ai), for the agents Claude starts, their conversations, and messaging them.
 
   Either alone works; with both you get the full thread and agent graph. Support for `agy` and `codex` is planned.
 - **Rust** with the `wasm32-unknown-unknown` target and [`trunk`](https://trunkrs.dev), to build (see Run).
-- Optional: `adb` for the phone panel, and `systemd-run --user` so tmux survives restarting Thekdar.
+- Optional: `adb` for the phone panel, and `systemd-run --user` (Linux only) so tmux survives restarting Thekdar.
+
+Data lives in `~/.local/share/thekdar` (`%LOCALAPPDATA%\thekdar` on Windows, `$XDG_DATA_HOME/thekdar` if set).
 
 ## Run
 

@@ -14,7 +14,7 @@ pub struct SessionInfo {
 }
 
 async fn run(args: &[&str], cwd: Option<&Path>) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("opencode");
+    let mut cmd = Command::new(crate::platform::command("opencode"));
     cmd.args(args).kill_on_drop(true);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);

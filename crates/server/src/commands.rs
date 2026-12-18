@@ -80,8 +80,8 @@ pub fn list(cwd: Option<&str>) -> Vec<CommandInfo> {
     if let Some(cwd) = cwd {
         scan(&Path::new(cwd).join(".claude").join("skills"), &mut out);
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        scan(&Path::new(&home).join(".claude").join("skills"), &mut out);
+    if let Some(home) = crate::platform::home() {
+        scan(&home.join(".claude").join("skills"), &mut out);
     }
     for (name, d) in BUNDLED {
         if !out.iter().any(|c| c.name == *name) {

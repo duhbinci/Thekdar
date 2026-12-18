@@ -52,8 +52,7 @@ pub struct Transcript {
 }
 
 fn projects_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".claude").join("projects"))
+    Some(crate::platform::home()?.join(".claude").join("projects"))
 }
 
 /// Session ids are UUIDs; refuse anything else so the id can never escape the projects dir.

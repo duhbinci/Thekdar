@@ -6,7 +6,6 @@
 //! so "everything after id N" is well defined for waiting.
 
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -26,10 +25,7 @@ pub struct Msg {
 }
 
 fn dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
-    Some(base.join("thekdar").join("mailbox"))
+    Some(crate::platform::data_home()?.join("thekdar").join("mailbox"))
 }
 
 pub fn valid_channel(c: &str) -> bool {
@@ -65,20 +61,11 @@ pub fn post(channel: &str, from: &str, to: Option<&str>, kind: &str, text: &str)
         return Err(format!("text must be 1 to {MAX_TEXT} characters"));
     }
     if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .map_err(|e| e.to_string())?;
+        crate::platform::create_private_dir(parent).map_err(|e| e.to_string())?;
     }
     let line = serde_json::json!({ "at_ms": now_ms(), "from": from, "to": to, "kind": kind, "text": text });
     // One write call per line keeps concurrent writers from interleaving mid-line.
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|e| e.to_string())?;
+    let mut f = crate::platform::open_private_append(&path).map_err(|e| e.to_string())?;
     f.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
     Ok(read(channel, 0).last().map(|m| m.id).unwrap_or(1))
 }

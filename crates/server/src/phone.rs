@@ -40,8 +40,8 @@ pub fn adb_path() -> PathBuf {
     if let Some(p) = std::env::var_os("THEKDAR_ADB") {
         return PathBuf::from(p);
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        let local = PathBuf::from(home).join(".local/share/glance-tools/sdk/platform-tools/adb");
+    if let Some(home) = crate::platform::home() {
+        let local = home.join(".local/share/glance-tools/sdk/platform-tools/adb");
         if local.exists() {
             return local;
         }
@@ -54,7 +54,7 @@ pub fn valid_serial(s: &str) -> bool {
 }
 
 async fn adb(serial: Option<&str>, args: &[&str], secs: u64) -> Result<std::process::Output, String> {
-    let mut cmd = Command::new(adb_path());
+    let mut cmd = Command::new(crate::platform::command(adb_path()));
     if let Some(s) = serial {
         if !valid_serial(s) {
             return Err("Bad device serial".into());
@@ -217,8 +217,7 @@ pub async fn text(serial: &str, text: &str) -> PhoneOutput {
 
 /// An `.apk` file inside the home folder.
 pub fn resolve_apk(raw: &str) -> Result<PathBuf, String> {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
+    let home = crate::platform::home()
         .and_then(|h| h.canonicalize().ok())
         .ok_or("HOME is not set")?;
     let path = PathBuf::from(raw)
@@ -231,7 +230,7 @@ pub fn resolve_apk(raw: &str) -> Result<PathBuf, String> {
 }
 
 pub fn list_apks() -> Vec<ApkInfo> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    let Some(home) = crate::platform::home() else {
         return Vec::new();
     };
     let mut found = Vec::new();

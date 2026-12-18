@@ -7,6 +7,7 @@ mod mailbox;
 mod mcp;
 mod opencode;
 mod phone;
+mod platform;
 mod runtime;
 mod transcript;
 mod usage;
@@ -554,7 +555,7 @@ async fn send(State(cache): State<Shared>, headers: HeaderMap, Json(req): Json<S
     if model.is_some_and(|m| !runtime::valid_model(m)) {
         return StatusCode::BAD_REQUEST;
     }
-    let mut cmd = tokio::process::Command::new("opencode");
+    let mut cmd = tokio::process::Command::new(platform::command("opencode"));
     cmd.args(["run", "-s", &req.opencode_session]);
     if let Some(m) = model {
         cmd.args(["-m", m]);

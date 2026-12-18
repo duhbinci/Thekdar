@@ -22,7 +22,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 async fn tmux(args: &[&str]) -> Option<std::process::Output> {
-    Command::new("tmux").args(args).output().await.ok()
+    Command::new(crate::platform::command("tmux")).args(args).output().await.ok()
 }
 
 async fn succeeds(args: &[&str]) -> bool {
@@ -46,17 +46,17 @@ pub async fn running_ids() -> HashSet<String> {
 }
 
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+    crate::platform::home()
 }
 
 /// A real directory inside the home folder, or an error saying why not.
 pub fn resolve_dir(raw: &str) -> Result<PathBuf, String> {
-    let home = home().ok_or("HOME is not set")?.canonicalize().map_err(|e| e.to_string())?;
+    let home = crate::platform::plain(home().ok_or("HOME is not set")?.canonicalize().map_err(|e| e.to_string())?);
     let expanded = match raw.strip_prefix("~") {
-        Some(rest) => home.join(rest.trim_start_matches('/')),
+        Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
         None => PathBuf::from(raw),
     };
-    let dir = expanded.canonicalize().map_err(|_| format!("{raw} does not exist"))?;
+    let dir = crate::platform::plain(expanded.canonicalize().map_err(|_| format!("{raw} does not exist"))?);
     if !dir.is_dir() {
         return Err(format!("{raw} is not a directory"));
     }
@@ -68,7 +68,10 @@ pub fn resolve_dir(raw: &str) -> Result<PathBuf, String> {
 
 pub fn list_dir(raw: &str) -> Result<DirListing, String> {
     let dir = resolve_dir(raw)?;
-    let home = home().and_then(|h| h.canonicalize().ok()).ok_or("HOME is not set")?;
+    let home = home()
+        .and_then(|h| h.canonicalize().ok())
+        .map(crate::platform::plain)
+        .ok_or("HOME is not set")?;
     let mut dirs: Vec<String> = std::fs::read_dir(&dir)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -109,7 +112,7 @@ pub fn claude_models() -> Vec<ModelInfo> {
 }
 
 async fn opencode_models() -> Vec<String> {
-    match Command::new("opencode").arg("models").output().await {
+    match Command::new(crate::platform::command("opencode")).arg("models").output().await {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
             .lines()
             .map(str::trim)
@@ -141,12 +144,12 @@ async fn login_path() -> Option<String> {
     CACHE
         .get_or_init(|| async {
             let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).exists()).or_else(|| {
-                ["/usr/bin/zsh", "/bin/bash"]
+                ["/bin/zsh", "/usr/bin/zsh", "/bin/bash"]
                     .iter()
                     .find(|p| Path::new(p).exists())
                     .map(|p| p.to_string())
             })?;
-            let run = Command::new(&shell)
+            let run = Command::new(crate::platform::command(&shell))
                 .args(["-ic", "printf '__THEKDAR_PATH__%s__END__' \"$PATH\""])
                 .stdin(std::process::Stdio::null())
                 .output();
@@ -164,6 +167,10 @@ async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> R
     }
     let session = name(id);
     let cwd = cwd.display().to_string();
+    let program = crate::platform::command(program).to_string_lossy().into_owned();
+    // Keep the user's own UTF-8 locale; `C.UTF-8` is only a fallback because macOS may not have it.
+    let lang = std::env::var("LANG").ok().filter(|l| l.contains("UTF-8"));
+    let lang = format!("LANG={}", lang.as_deref().unwrap_or("C.UTF-8"));
     let mut tmux_args: Vec<String> = [
         "tmux",
         "new-session",
@@ -177,9 +184,9 @@ async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> R
         "-y",
         "50",
         "-e",
-        "LANG=C.UTF-8",
+        &lang,
         "--",
-        program,
+        &program,
     ]
     .iter()
     .map(|s| s.to_string())
@@ -187,13 +194,13 @@ async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> R
     tmux_args.extend(claude_args.iter().cloned());
     if let Some(path) = login_path().await {
         // tmux hands the pane the client's own PATH and ignores `-e PATH=`, so set it with env(1) right before claude.
-        let at = tmux_args.iter().rposition(|a| a == program).unwrap_or(tmux_args.len());
+        let at = tmux_args.iter().rposition(|a| a == &program).unwrap_or(tmux_args.len());
         tmux_args.splice(at..at, ["/usr/bin/env".to_string(), format!("PATH={path}")]);
     }
 
     // A transient scope keeps a freshly started tmux server out of this service's cgroup, so
     // restarting Thekdar does not kill the user's sessions.
-    let scoped = Command::new("systemd-run")
+    let scoped = Command::new(crate::platform::command("systemd-run"))
         .args(["--user", "--scope", "--quiet", "--"])
         .args(&tmux_args)
         .output()
@@ -201,7 +208,7 @@ async fn start(id: &str, cwd: &Path, program: &str, claude_args: &[String]) -> R
         .map(|o| o.status.success())
         .unwrap_or(false);
     if !scoped {
-        let out = Command::new(&tmux_args[0])
+        let out = Command::new(crate::platform::command(&tmux_args[0]))
             .args(&tmux_args[1..])
             .output()
             .await
@@ -233,10 +240,7 @@ pub async fn create(
     prompt: Option<&str>,
 ) -> Result<String, String> {
     let dir = resolve_dir(cwd)?;
-    let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
-        .map_err(|e| e.to_string())?
-        .trim()
-        .to_string();
+    let id = uuid::Uuid::new_v4().to_string();
     // An OpenCode model (`provider/model`) starts OpenCode's own terminal UI instead of Claude Code.
     if let Some(m) = model.filter(|m| m.contains('/')) {
         if !opencode_models().await.iter().any(|x| x == m) {
